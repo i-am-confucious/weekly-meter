@@ -2,11 +2,16 @@ using System.Text.Json;
 
 namespace WeeklyMeter;
 
-internal sealed record Snapshot(DateTimeOffset At, double Left, long? Reset, string? Account)
+// Values match the duration in minutes reported by Codex. Either window can
+// appear in either slot, and an account may only have one of them.
+internal enum LimitWindow { Weekly = 10080, FiveHour = 300 }
+
+internal sealed record Snapshot(DateTimeOffset At, double Left, long? Reset, string? Account,
+    LimitWindow Window = LimitWindow.Weekly)
 {
     public DateTimeOffset? ResetsAt => Reset is long sec ? DateTimeOffset.FromUnixTimeSeconds(sec) : null;
 
-    public static Snapshot? Parse(JsonElement result, DateTimeOffset at)
+    public static Snapshot? Parse(JsonElement result, DateTimeOffset at, LimitWindow window = LimitWindow.Weekly)
     {
         static JsonElement Field(JsonElement node, string key) =>
             node.ValueKind == JsonValueKind.Object && node.TryGetProperty(key, out var value) ? value : default;
@@ -16,23 +21,23 @@ internal sealed record Snapshot(DateTimeOffset At, double Left, long? Reset, str
         if (id.ValueKind == JsonValueKind.String && id.GetString() != "codex") return null;
         foreach (string slot in new[] { "primary", "secondary" })
         {
-            var window = Field(bucket, slot);
-            var duration = Field(window, "windowDurationMins");
-            var used = Field(window, "usedPercent");
-            if (duration.ValueKind != JsonValueKind.Number || duration.GetDouble() != 7 * 24 * 60 ||
+            var entry = Field(bucket, slot);
+            var duration = Field(entry, "windowDurationMins");
+            var used = Field(entry, "usedPercent");
+            if (duration.ValueKind != JsonValueKind.Number || duration.GetDouble() != (int)window ||
                 used.ValueKind != JsonValueKind.Number || !double.IsFinite(used.GetDouble())) continue;
-            var reset = Field(window, "resetsAt");
+            var reset = Field(entry, "resetsAt");
             long? seconds = reset.ValueKind == JsonValueKind.Number && reset.TryGetInt64(out var unix)
                 && unix is > 0 and < 253402300799 ? unix : null;
             var account = Field(result, "accountId");
             return new(at, Math.Clamp(100 - used.GetDouble(), 0, 100), seconds,
-                account.ValueKind == JsonValueKind.String ? account.GetString() : null);
+                account.ValueKind == JsonValueKind.String ? account.GetString() : null, window);
         }
         return null;
     }
 }
 
-internal enum PaceSource { Recent, Blended, WeekAverage }
+internal enum PaceSource { Recent, Blended, WindowAverage }
 
 internal sealed record Pace(TimeSpan Span, double Points, TimeSpan? Remaining,
     PaceSource Source = PaceSource.Recent, double? EstimatedRate = null)
@@ -62,24 +67,25 @@ internal sealed class PaceHistory
     private readonly List<(DateTimeOffset At, double Left)> samples = new();
     private Snapshot? last;
 
-    private static double? WeeklyRate(Snapshot now)
+    private static double? WindowRate(Snapshot now)
     {
         if (now.Left >= 100 || now.ResetsAt is not DateTimeOffset end || end <= now.At) return null;
-        var elapsed = TimeSpan.FromDays(7) - (end - now.At);
+        var elapsed = TimeSpan.FromMinutes((int)now.Window) - (end - now.At);
         return elapsed > TimeSpan.Zero ? (100 - now.Left) / elapsed.TotalHours : null;
     }
 
     public Pace Observe(Snapshot now, string? home = null)
     {
-        if (last == null || last.Account != now.Account || last.Reset != now.Reset ||
-            last.At > now.At || now.At - last.At > Lookback || now.Left > last.Left)
+        bool changed = last == null || last.Account != now.Account || last.Window != now.Window || last.Reset != now.Reset;
+        bool refill = !changed && now.Left > last?.Left;
+        if (changed || last?.At > now.At || now.At - last?.At > Lookback || refill)
         {
             samples.Clear();
-            if (home != null && now.Account is { Length: > 0 } account && now.Reset is long reset && now.Left <= (last?.Left ?? 100))
+            if (!refill && home != null && now.Account is { Length: > 0 } account && now.Reset is long reset)
             {
                 try
                 {
-                    var seed = RecentUsage.Read(home, account, reset, now.At - Lookback);
+                    var seed = RecentUsage.Read(home, account, reset, now.At - Lookback, now.Window);
                     samples.AddRange(seed.Where(s => s.At < now.At && s.Left >= now.Left && s.Left <= 100).OrderBy(s => s.At));
                 }
                 catch { /* A live series works without local history. */ }
@@ -97,21 +103,21 @@ internal sealed class PaceHistory
         var drop = first.Left - now.Left;
         if (now.Left <= 0) return new Pace(span, drop, TimeSpan.Zero);
 
-        double? weekly = WeeklyRate(now);
+        double? average = WindowRate(now);
         double hourly;
         var source = PaceSource.Recent;
         if (span <= TimeSpan.Zero || drop <= 0)
         {
-            if (weekly == null) return new Pace(span, drop, null);
-            hourly = weekly.Value;
-            source = PaceSource.WeekAverage;
+            if (average == null) return new Pace(span, drop, null);
+            hourly = average.Value;
+            source = PaceSource.WindowAverage;
         }
-        else if (weekly.HasValue && span < Pace.Target)
+        else if (average.HasValue && span < Pace.Target)
         {
-            // Whole-point reporting makes the first drop noisy. Give the week
+            // Whole-point reporting makes the first drop noisy. Give the window
             // average up to five minutes of weight, fading to zero by minute 20.
             double priorHours = (5.0 / 60) * (1 - span / Pace.Target);
-            hourly = (drop + priorHours * weekly.Value) / (span.TotalHours + priorHours);
+            hourly = (drop + priorHours * average.Value) / (span.TotalHours + priorHours);
             source = PaceSource.Blended;
         }
         else hourly = drop / span.TotalHours;

@@ -5,5 +5,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../WeeklyMeter/RecentUsage.cs" Link="RecentUsage.cs"/></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../WeeklyMeter/Usage.cs" Link="Usage.cs"/>
+    <Compile Include="../WeeklyMeter/RecentUsage.cs" Link="RecentUsage.cs"/>
+  </ItemGroup>
 </Project>

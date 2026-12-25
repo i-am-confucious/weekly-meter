@@ -17,10 +17,10 @@ internal sealed class Celebration : Window
     private SoundPlayer? sound;
     private Stream? stream;
 
-    internal Celebration(Window meter, bool preview, double? remaining)
+    internal Celebration(Window meter, bool preview, double? remaining, LimitWindow window = LimitWindow.Weekly)
     {
         Owner = meter;
-        Title = preview ? "Weekly reset preview" : "Weekly reset";
+        Title = Burst.Heading(window) + (preview ? " preview" : "");
         Width = 476;
         Height = 292;
         Left = meter.Left;
@@ -32,7 +32,7 @@ internal sealed class Celebration : Window
         Background = Brushes.Transparent;
         ShowActivated = ShowInTaskbar = Focusable = IsHitTestVisible = false;
         Topmost = true;
-        artwork = new Burst(preview, remaining, SystemParameters.ClientAreaAnimation);
+        artwork = new Burst(preview, remaining, SystemParameters.ClientAreaAnimation, window);
         Content = artwork;
         SourceInitialized += (_, _) => Desktop.PlaceEffect(this, meter);
         Loaded += (_, _) =>
@@ -88,7 +88,7 @@ internal sealed class Burst : FrameworkElement
     private readonly record struct Piece(double Delay, double X, double Y, double Vx, double Vy,
         double Drag, double Gravity, double Spin, double Phase, double Size, int Shape, Brush Color);
     private readonly Piece[] pieces;
-    private readonly string subtitle;
+    private readonly string heading, subtitle;
     private readonly bool animate;
     private double time;
     private static readonly Brush Mint = Ink(106, 237, 199), Gold = Ink(255, 211, 118),
@@ -103,9 +103,13 @@ internal sealed class Burst : FrameworkElement
         return brush;
     }
 
-    internal Burst(bool preview, double? remaining, bool animate)
+    internal static string Heading(LimitWindow window) =>
+        window == LimitWindow.FiveHour ? "5-hour reset" : "Weekly reset";
+
+    internal Burst(bool preview, double? remaining, bool animate, LimitWindow window = LimitWindow.Weekly)
     {
         this.animate = animate;
+        heading = Heading(window);
         subtitle = preview ? "Preview" : remaining is double pct ? $"{pct:0.#}% left" : "Allowance renewed";
         var rng = new Random(821);
         double Pick(double low, double high) => low + rng.NextDouble() * (high - low);
@@ -202,7 +206,7 @@ internal sealed class Burst : FrameworkElement
         var face = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
         void Label(string text, double y, double size, Brush color) =>
             dc.DrawText(new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, size, color, dpi), new Point(-33, y));
-        Label("Weekly reset", -23, 18, White);
+        Label(heading, -23, 18, White);
         Label(subtitle, 2, 14, Mint);
 
         if (animate) dc.Pop();

@@ -14,8 +14,9 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        using var ready = UpdateInstaller.Accept(e.Args, out var ticket);
         show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\WeeklyMeter.Show.v1", out bool first);
-        if (!first)
+        if (!first && ready == null)
         {
             show.Set();
             Shutdown();
@@ -26,6 +27,11 @@ public partial class App : Application
         listener = ThreadPool.RegisterWaitForSingleObject(show,
             (_, _) => Dispatcher.InvokeAsync(meter.Reveal), null, -1, false);
         meter.Show();
+        if (ready != null)
+        {
+            ready.Set();
+            _ = UpdateInstaller.Cleanup(ticket);
+        }
     }
     protected override void OnExit(ExitEventArgs e)
     {

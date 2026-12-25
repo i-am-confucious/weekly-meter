@@ -12,7 +12,7 @@
   </Border>
   <Border x:Name="Chip" Margin="8" CornerRadius="15" BorderThickness="1" Cursor="Hand"
           MouseLeftButtonDown="Pressed" MouseLeftButtonUp="Released" MouseMove="Moved" MouseRightButtonUp="RightClick"
-          ToolTipService.InitialShowDelay="550" AutomationProperties.Name="Codex weekly usage and time remaining">
+          ToolTipService.InitialShowDelay="550" AutomationProperties.Name="Codex usage and time remaining">
    <Border.Style>
     <Style TargetType="Border">
      <Setter Property="Background" Value="#171B21"/>
@@ -35,6 +35,8 @@
            StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
      <Path x:Name="Terminal" Stroke="#EFF6F8" StrokeThickness="1.65" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
            Data="M 8,9.6 L 11.4,13 L 8,16.4 M 13.6,16.4 H 18"/>
+     <TextBlock x:Name="ShortBadge" Text="5h" FontSize="10" HorizontalAlignment="Center"
+                FontWeight="SemiBold" Visibility="Collapsed"/>
      <Path x:Name="MicAlert" Visibility="Collapsed" Stroke="#FFCA78" StrokeThickness="1.45"
            StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
            Data="M 10.8,9.3 A 2.2,2.2 0 0 1 15.2,9.3 V 12.2 A 2.2,2.2 0 0 1 10.8,12.2 Z M 8.4,12.2 A 4.6,4.6 0 0 0 17.6,12.2 M 13,16.8 V 19.1 M 11,19.1 H 15"/>
@@ -86,7 +88,42 @@
               StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
               Data="M 2,11 L 3.4,8.7 V 6 A 4.5,4.5 0 0 1 12.4,6 V 8.7 L 13.8,11 Z M 6.3,13.2 Q 7.9,15.6 9.5,13.2 M 7.9,0.2 V 1.4"/>
        </Button>
-       <TextBlock Text="Codex weekly" FontWeight="SemiBold" FontSize="15"/>
+       <StackPanel Orientation="Horizontal">
+        <TextBlock Text="Codex" FontWeight="SemiBold" FontSize="15" Margin="0,0,9,0"/>
+        <Border CornerRadius="8" Padding="2" Background="#101419">
+         <StackPanel Orientation="Horizontal">
+          <StackPanel.Resources>
+           <Style TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{StaticResource Secondary}"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+            <Setter Property="Template">
+             <Setter.Value>
+              <ControlTemplate TargetType="RadioButton">
+               <Border x:Name="Option" Width="62" Background="Transparent" CornerRadius="6">
+                <TextBlock x:Name="ModeLabel" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="12"
+                           Foreground="{TemplateBinding Foreground}" Text="{TemplateBinding Content}"/>
+               </Border>
+               <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                 <Setter TargetName="Option" Property="Background" Value="#26313B"/>
+                </Trigger>
+                <Trigger Property="IsChecked" Value="True">
+                 <Setter TargetName="Option" Property="Background" Value="#24403D"/>
+                 <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.52"/></Trigger>
+               </ControlTemplate.Triggers>
+              </ControlTemplate>
+             </Setter.Value>
+            </Setter>
+           </Style>
+          </StackPanel.Resources>
+          <RadioButton x:Name="WeekOption" Content="Weekly" IsChecked="True" IsEnabled="False" Click="ChooseWindow"/>
+          <RadioButton x:Name="ShortOption" Content="5 hours" IsEnabled="False" Click="ChooseWindow"/>
+         </StackPanel>
+        </Border>
+       </StackPanel>
       </DockPanel>
       <DockPanel Margin="0,10,0,7">
        <TextBlock x:Name="PanelLeft" DockPanel.Dock="Left" FontSize="22" FontWeight="SemiBold" Text="—"/>
@@ -136,7 +173,7 @@
       </ScrollViewer>
       <Border Margin="0,12,0,7" Height="1" Background="{StaticResource Line}"/>
       <DockPanel>
-       <Button DockPanel.Dock="Right" Content="Exit" Click="ExitApp" FontSize="12" Padding="8,3" Margin="0,0,-5,0" ToolTip="Quit Weekly Meter"/>
+       <Button x:Name="ExitButton" DockPanel.Dock="Right" Content="Exit" Click="ExitApp" FontSize="12" Padding="8,3" Margin="0,0,-5,0" ToolTip="Quit Weekly Meter"/>
        <CheckBox x:Name="Launch" Cursor="Hand" FontSize="12" Foreground="{StaticResource Secondary}" VerticalAlignment="Center"
                  Click="ToggleStartup" Content="Start with Windows" VerticalContentAlignment="Center">
         <CheckBox.Template>
@@ -159,6 +196,16 @@
         </CheckBox.Template>
        </CheckBox>
       </DockPanel>
+      <DockPanel>
+       <Button x:Name="CheckButton" DockPanel.Dock="Right" Click="CheckNow" FontSize="12" Padding="6,3"
+               Margin="0,0,-3,0" ToolTip="Check GitHub for a signed update and install it"/>
+       <CheckBox x:Name="AutoUpdate" Content="Auto-update" Cursor="Hand" Foreground="{StaticResource Secondary}"
+                 IsChecked="True" Click="ToggleUpdates" VerticalAlignment="Center" FontSize="12"
+                 Template="{Binding ElementName=Launch, Path=Template}"
+                 ToolTip="Check GitHub on startup and every six hours. Install verified releases and restart automatically."/>
+      </DockPanel>
+      <TextBlock x:Name="StatusMessage" TextWrapping="Wrap" FontSize="12" Margin="0,3,0,0" Visibility="Collapsed"
+                 Foreground="{StaticResource Secondary}"/>
      </StackPanel>
     </Border>
    </Grid>

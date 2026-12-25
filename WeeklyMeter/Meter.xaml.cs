@@ -12,8 +12,13 @@ public partial class Meter : Window
 {
     private readonly CancellationTokenSource exit = new();
     private readonly CodexClient client = new();
-    private readonly ResetTracker resets = new(System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WeeklyMeter"));
+    private readonly ResetTracker resets = new(Preferences.DirectoryPath);
+    private Preferences preferences = new();
+    private LimitReading? limits;
+    private LimitWindow selected = LimitWindow.Weekly;
+    private string? connectionIssue;
+    private bool Short => selected == LimitWindow.FiveHour;
+    private string WindowName => Short ? "5-hour" : "weekly";
     private Celebration? celebration;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private Snapshot? last;
@@ -33,6 +38,7 @@ public partial class Meter : Window
     public Meter()
     {
         InitializeComponent();
+        UpdateButtonLabel();
         Flyout.CustomPopupPlacementCallback = (size, target, _) =>
         [
             new(new Point(target.Width - size.Width + 9, target.Height - 3), PopupPrimaryAxis.Horizontal),
@@ -42,15 +48,20 @@ public partial class Meter : Window
         ];
         Loaded += (_, _) =>
         {
+            preferences = Preferences.Load();
+            AutoUpdate.IsChecked = preferences.AutoUpdate;
+            selected = preferences.FiveHours ? LimitWindow.FiveHour : LimitWindow.Weekly;
+            UpdateWindows();
             Desktop.Place(this, true);
             Paint();
             CheckSkydive();
-            client.Changed += (s, p, error) => Dispatcher.InvokeAsync(() => Apply(s, p, error));
+            client.Changed += (reading, error) => Dispatcher.InvokeAsync(() => ApplyLimits(reading, error));
             background = Task.Run(() => client.Monitor(exit.Token));
             SystemEvents.DisplaySettingsChanged += DisplayChanged;
             SystemEvents.PowerModeChanged += PowerChanged;
             timer.Tick += Tick;
             timer.Start();
+            ScheduleUpdate();
         };
         Closed += (_, _) =>
         {
@@ -167,6 +178,7 @@ public partial class Meter : Window
     private void Tick(object? sender, EventArgs e)
     {
         TryCelebrate();
+        ScheduleUpdate();
         if (Environment.TickCount64 - lastRequest > 2500) RefreshButton.IsEnabled = true;
         if (last != null && (last.ResetsAt <= DateTimeOffset.UtcNow || DateTimeOffset.UtcNow - last.At > TimeSpan.FromSeconds(65)))
         {
@@ -176,11 +188,61 @@ public partial class Meter : Window
         if (Flyout.IsOpen) UpdateActivity();
     }
 
+    private void ChooseWindow(object sender, RoutedEventArgs e)
+    {
+        bool five = sender == ShortOption;
+        if ((five ? limits?.FiveHour : limits?.Weekly) == null) return;
+        SetPreferences(preferences with { FiveHours = five });
+        ApplyLimits(limits, connectionIssue);
+    }
+
+    private void SetPreferences(Preferences next)
+    {
+        preferences = next;
+        if (IsLoaded && !preferences.Save()) SetStatus("Couldn’t save settings. Changes apply until you exit.");
+    }
+
+    private void UpdateWindows()
+    {
+        void Option(RadioButton button, Snapshot? sample, bool active, string name)
+        {
+            button.IsEnabled = sample != null;
+            button.IsChecked = active;
+            button.ToolTip = sample == null ? $"No {name} window reported by Codex."
+                : sample.ResetsAt <= DateTimeOffset.UtcNow ? "Updating after reset"
+                : $"{name} · {sample.Left:0.#}% left at {sample.At.ToLocalTime():t}";
+        }
+        Option(WeekOption, limits?.Weekly, !Short, "weekly");
+        Option(ShortOption, limits?.FiveHour, Short, "5-hour");
+        UpdateIcon();
+    }
+
+    internal void ApplyLimits(LimitReading? reading, string? issue)
+    {
+        if (exit.IsCancellationRequested) return;
+        if (reading != null || issue == "Sign in to Codex") limits = reading;
+        connectionIssue = issue;
+        var oldWindow = selected;
+        selected = limits switch
+        {
+            { Weekly: null, FiveHour: not null } => LimitWindow.FiveHour,
+            { Weekly: not null, FiveHour: null } => LimitWindow.Weekly,
+            _ => preferences.FiveHours ? LimitWindow.FiveHour : LimitWindow.Weekly
+        };
+        if (oldWindow != selected) resets.Pause();
+        UpdateWindows();
+        var sample = Short ? limits?.FiveHour : limits?.Weekly;
+        var rate = Short ? limits?.FiveHourPace : limits?.WeeklyPace;
+        if (reading != null && sample == null) issue = "No limit reported";
+        if (sample?.ResetsAt <= DateTimeOffset.UtcNow) issue = "Updating after reset";
+        Apply(sample, rate, issue);
+    }
+
     internal void Apply(Snapshot? next, Pace? rate, string? issue)
     {
         if (exit.IsCancellationRequested) return;
         var oldAccount = last?.Account;
-        if (next != null || issue is "No weekly limit reported" or "Sign in to Codex" or "Updating after reset")
+        if (next != null || issue is "No limit reported" or "Sign in to Codex" or "Updating after reset")
         {
             last = next;
             pace = rate;
@@ -189,8 +251,8 @@ public partial class Meter : Window
         Paint();
         if (IsLoaded)
         {
-            if (next != null) resets.Observe(next);
-            else if (issue is "Sign in to Codex" or "No weekly limit reported") resets.Pause();
+            if (next != null && issue == null) resets.Observe(next);
+            else if (issue is "Sign in to Codex" or "No limit reported" or "Updating after reset") resets.Pause();
             TryCelebrate();
         }
         if (Flyout.IsOpen && oldAccount != last?.Account)
@@ -217,7 +279,7 @@ public partial class Meter : Window
         if (celebration != null || exit.IsCancellationRequested) return false;
         try
         {
-            var effect = new Celebration(this, preview, last?.Left);
+            var effect = new Celebration(this, preview, last?.Left, selected);
             effect.Closed += (_, _) => celebration = null;
             celebration = effect;
             effect.Show();
@@ -252,7 +314,7 @@ public partial class Meter : Window
         Gauge.Data = Arc(left ?? 0);
         Fill.Width = 292 * (left ?? 0) / 100;
         Percent.Text = percent;
-        LeftLabel.Text = stale ? "last" : "left";
+        LeftLabel.Text = stale ? "last" : Short && sky?.Listening == true ? "5h" : "left";
         LeftLabel.Visibility = valid == null ? Visibility.Collapsed : Visibility.Visible;
         PanelLeft.Text = valid == null ? "—" : $"{percent} {(stale ? "last seen" : "left")}";
         string reset = valid?.ResetsAt is DateTimeOffset when
@@ -267,7 +329,7 @@ public partial class Meter : Window
             Estimate.Text = problem == null || expired ? "Checking" : problem == "Sign in to Codex" ? "Sign in" : "Unavailable";
             UntilEmpty.Text = expired ? "Refreshing" : problem ?? "Checking usage";
             RateText.Text = problem == "Sign in to Codex" ? "Sign in with your ChatGPT account, then refresh."
-                : problem == "No weekly limit reported" ? "Codex did not report a seven-day window."
+                : problem == "No limit reported" ? "Codex did not report a weekly or five-hour limit."
                 : "Waiting for an account reading…";
             detail = UntilEmpty.Text;
         }
@@ -282,7 +344,7 @@ public partial class Meter : Window
         {
             Estimate.Text = "Empty";
             UntilEmpty.Text = "Limit reached";
-            RateText.Text = "No weekly allowance remaining.";
+            RateText.Text = $"No {WindowName} allowance remaining.";
             detail = RateText.Text;
         }
         else if (pace?.Remaining is TimeSpan remaining)
@@ -296,13 +358,13 @@ public partial class Meter : Window
             string hourly = pace.PerHour < .01 ? "<0.01%/h" : $"{pace.PerHour:0.##}%/h";
             string basis = pace.Source switch
             {
-                PaceSource.WeekAverage => $"Week average · {hourly}",
-                PaceSource.Blended => $"Early estimate · {hourly}\nBased on the last {Pace.Duration(pace.Span)} and this week’s average.",
+                PaceSource.WindowAverage => $"{(Short ? "5-hour" : "Week")} average · {hourly}",
+                PaceSource.Blended => $"Early estimate · {hourly}\nLast {Pace.Duration(pace.Span)} and the {WindowName} average.",
                 _ => $"{(pace.Early ? "Early estimate · " : "")}{hourly} over {Pace.Duration(pace.Span)}"
             };
-            if (pace.Source == PaceSource.WeekAverage && pace.Early)
-                basis = $"Early estimate · {hourly} this week";
-            RateText.Text = basis + (resetFirst ? "\nYour weekly allowance resets first." : "");
+            if (pace.Source == PaceSource.WindowAverage && pace.Early)
+                basis = $"Early estimate · {hourly} this {(Short ? "window" : "week")}";
+            RateText.Text = basis + (resetFirst ? $"\nYour {WindowName} allowance resets first." : "");
             detail = $"{UntilEmpty.Text}\n{RateText.Text}";
         }
         else
@@ -311,14 +373,14 @@ public partial class Meter : Window
             Estimate.Text = full ? "Full" : "Measuring";
             UntilEmpty.Text = full ? "No usage yet" : "Waiting for usage";
             RateText.Text = full ? "Time remaining appears as soon as usage registers."
-                : "Waiting for a percentage change or a valid weekly reset time.";
+                : "Waiting for a percentage change or a valid reset time.";
             detail = RateText.Text;
         }
         string checkedAt = valid == null ? "" : $"\nChecked {valid.At.ToLocalTime():T}";
-        usageTip = $"Codex weekly   ·   {PanelLeft.Text}\n{detail}" + (valid != null ? $"\n{reset}" : "");
+        usageTip = $"Codex {WindowName}   ·   {PanelLeft.Text}\n{detail}" + (valid != null ? $"\n{reset}" : "");
         UpdateTip();
         RefreshButton.ToolTip = "Refresh usage" + checkedAt;
-        Title = $"Weekly Meter  ·  {PanelLeft.Text}  ·  {Estimate.Text}";
+        Title = $"Weekly Meter  ·  {WindowName}  ·  {PanelLeft.Text}  ·  {Estimate.Text}";
         System.Windows.Automation.AutomationProperties.SetName(Chip, Title);
     }
 
@@ -360,11 +422,19 @@ public partial class Meter : Window
         SkyBadge.Background = ColorBrush(status.Listening ? "#413427" : "#2B323C");
         SkyState.Foreground = status.Listening ? SkyDot.Fill : (Brush)FindResource("Secondary");
         SkyMic.Visibility = MicAlert.Visibility = status.Listening ? Visibility.Visible : Visibility.Collapsed;
-        Terminal.Visibility = status.Listening ? Visibility.Collapsed : Visibility.Visible;
+        UpdateIcon();
         System.Windows.Automation.AutomationProperties.SetName(SkyRow,
             $"Skydive, {status.Caption}, {status.Status}");
         UpdateCount();
         UpdateTip();
+    }
+
+    private void UpdateIcon()
+    {
+        bool mic = sky?.Listening == true;
+        Terminal.Visibility = mic || Short ? Visibility.Collapsed : Visibility.Visible;
+        ShortBadge.Visibility = !mic && Short ? Visibility.Visible : Visibility.Collapsed;
+        if (LeftLabel.Text != "last") LeftLabel.Text = Short && mic ? "5h" : "left";
     }
 
     private void UpdateCount() => Count.Text = codexCount is int n && sky?.Running is bool running
@@ -392,7 +462,7 @@ public partial class Meter : Window
         }
         catch
         {
-            if (Flyout.IsOpen) ShowTurns([], "Local activity is unavailable. Retrying…");
+            if (Flyout.IsOpen && last?.Account == account) ShowTurns([], "Local activity is unavailable. Retrying…");
         }
         finally { scanning = false; }
     }

@@ -14,7 +14,7 @@ internal static class RecentUsage
     // One startup pass. Use modification times because a turn can continue in
     // yesterday's file. Never decode a session or prompt into a managed string.
     internal static List<(DateTimeOffset At, double Left)> Read(
-        string home, string accountId, long resetSeconds, DateTimeOffset since)
+        string home, string accountId, long resetSeconds, DateTimeOffset since, LimitWindow window = LimitWindow.Weekly)
     {
         var points = new HashSet<(DateTimeOffset At, double Left)>();
         var directory = new DirectoryInfo(Path.Combine(home, "sessions"));
@@ -72,7 +72,7 @@ internal static class RecentUsage
                         int size = buffer.AsSpan(start, count - start).IndexOf((byte)'\n');
                         if (size < 0) break;
                         if (start > 0 && buffer.AsSpan(start, size).IndexOf("\"token_count\""u8) >= 0 &&
-                            TryPoint(buffer.AsMemory(start, size), resetSeconds, since, out var point))
+                            TryPoint(buffer.AsMemory(start, size), resetSeconds, since, window, out var point))
                             points.Add(point);
                         start += size + 1;
                     }
@@ -119,7 +119,7 @@ internal static class RecentUsage
     private static bool Is(JsonElement field, string value) =>
         field.ValueKind == JsonValueKind.String && field.ValueEquals(value);
 
-    private static bool TryPoint(ReadOnlyMemory<byte> line, long resetSeconds, DateTimeOffset since,
+    private static bool TryPoint(ReadOnlyMemory<byte> line, long resetSeconds, DateTimeOffset since, LimitWindow window,
         out (DateTimeOffset At, double Left) point)
     {
         point = default;
@@ -135,11 +135,11 @@ internal static class RecentUsage
                 !stamp.TryGetDateTimeOffset(out var time) || time < since) return false;
             foreach (var slot in new[] { "primary", "secondary" })
             {
-                var window = Field(limits, slot);
-                var minutes = Field(window, "window_minutes");
-                var reset = Field(window, "resets_at");
-                var used = Field(window, "used_percent");
-                if (minutes.ValueKind != JsonValueKind.Number || !minutes.TryGetInt32(out var m) || m != 10080 ||
+                var entry = Field(limits, slot);
+                var minutes = Field(entry, "window_minutes");
+                var reset = Field(entry, "resets_at");
+                var used = Field(entry, "used_percent");
+                if (minutes.ValueKind != JsonValueKind.Number || !minutes.TryGetInt32(out var m) || m != (int)window ||
                     reset.ValueKind != JsonValueKind.Number || !reset.TryGetInt64(out var r) || r != resetSeconds ||
                     used.ValueKind != JsonValueKind.Number || !used.TryGetDouble(out var u) || !(u is >= 0 and <= 100))
                     continue;

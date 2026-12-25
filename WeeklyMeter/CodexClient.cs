@@ -46,8 +46,8 @@ internal sealed class CodexClient
     }
 
     private readonly SemaphoreSlim refresh = new(0, 1);
-    private readonly PaceHistory history = new();
-    public event Action<Snapshot?, Pace?, string?>? Changed;
+    private readonly LimitHistory history = new();
+    public event Action<LimitReading?, string?>? Changed;
     public void Refresh()
     {
         try { refresh.Release(); } catch (SemaphoreFullException) { }
@@ -65,20 +65,14 @@ internal sealed class CodexClient
                 while (!stop.IsCancellationRequested)
                 {
                     var result = await server.Read(stop);
-                    var snapshot = Snapshot.Parse(result, DateTimeOffset.UtcNow);
-                    bool expired = snapshot?.ResetsAt is DateTimeOffset reset && reset <= DateTimeOffset.UtcNow;
-                    var pace = snapshot == null || expired ? null : history.Observe(snapshot, Home);
-                    Changed?.Invoke(expired ? null : snapshot, pace,
-                        expired ? "Updating after reset" : snapshot == null ? "No weekly limit reported" : null);
+                    var reading = history.Observe(result, DateTimeOffset.UtcNow, Home);
+                    Changed?.Invoke(reading, null);
                     failures = 0;
-                    double seconds = expired ? 30 : snapshot == null ? 90 : 30;
-                    if (snapshot?.ResetsAt is DateTimeOffset next && !expired)
-                        seconds = Math.Clamp((next - DateTimeOffset.UtcNow).TotalSeconds + 1, 1, seconds);
 
                     // Service notifications can be partial. Re-read the account before displaying a change.
                     using var pending = CancellationTokenSource.CreateLinkedTokenSource(stop);
-                    Task timer = refresh.WaitAsync(TimeSpan.FromSeconds(seconds), pending.Token);
-                    Task notice = server.WaitForChange(snapshot, pending.Token);
+                    Task timer = refresh.WaitAsync(reading.NextRefresh(DateTimeOffset.UtcNow), pending.Token);
+                    Task notice = server.WaitForChange(reading, pending.Token);
                     Task ready = await Task.WhenAny(timer, notice);
                     pending.Cancel();
                     await ready;
@@ -94,7 +88,7 @@ internal sealed class CodexClient
                     UnauthorizedAccessException => "Sign in to Codex",
                     _ => "Can’t refresh usage"
                 };
-                Changed?.Invoke(null, null, message);
+                Changed?.Invoke(null, message);
                 int delay = 10 << Math.Min(failures++, 4);
                 await refresh.WaitAsync(TimeSpan.FromSeconds(delay), stop);
             }
@@ -141,26 +135,21 @@ internal sealed class CodexClient
         private static bool IsUpdate(JsonElement root) =>
             root.TryGetProperty("method", out var m) && m.GetString() is "account/rateLimits/updated" or "account/updated";
 
-        public async Task WaitForChange(Snapshot? current, CancellationToken token)
+        public async Task WaitForChange(LimitReading current, CancellationToken token)
         {
             while (true)
             {
                 var element = await messages.Reader.ReadAsync(token);
                 if (!IsUpdate(element)) continue;
                 if (element.GetProperty("method").GetString() == "account/updated") return;
-                // Some servers echo a notification after every read. Ignore the
-                // echo so that a refresh cannot set off a continuous query loop.
-                if (!element.TryGetProperty("params", out var data)) continue;
-                var next = Snapshot.Parse(data, DateTimeOffset.UtcNow);
-                if (next != null && (next.Left != current?.Left ||
-                    (next.Reset.HasValue && next.Reset != current?.Reset))) return;
+                if (element.TryGetProperty("params", out var data) && current.HasChange(data, DateTimeOffset.UtcNow)) return;
             }
         }
 
         public async Task Initialize(CancellationToken token)
         {
             await Request(new { method = "initialize", id = ++serial,
-                @params = new { clientInfo = new { name = "weekly_meter", title = "Weekly Meter", version = "1.2.1" } } }, token);
+                @params = new { clientInfo = new { name = "weekly_meter", title = "Weekly Meter", version = "1.3.0" } } }, token);
             await process.StandardInput.WriteLineAsync("""{"method":"initialized"}""");
         }
         public Task<JsonElement> Read(CancellationToken token) =>

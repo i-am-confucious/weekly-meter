@@ -1,31 +1,45 @@
 # Weekly Meter
 
-An always-on-top Windows widget for weekly Codex usage, estimated time remaining, local chat activity, and Skydive microphone status.
+An always-on-top Windows widget for weekly and five-hour Codex limits, estimated time remaining, local chat activity, and Skydive microphone status.
 
 <img src="widget.png" width="216" height="58" alt="Example showing 64% left and an estimated 32 hours remaining">
 
 **[Download WeeklyMeter.exe for Windows x64](https://github.com/i-am-confucious/weekly-meter/releases/latest/download/WeeklyMeter.exe)** · [Release notes and checksum](https://github.com/i-am-confucious/weekly-meter/releases/latest)
 
-1. Open the ChatGPT desktop app with Codex and sign in on this PC with your own account. A seven-day allowance must be available for the percentage to appear.
-2. Save **WeeklyMeter.exe** in a folder you plan to keep and run it. The Windows x64 build includes .NET. The executable is unsigned.
+1. Open the ChatGPT desktop app with Codex and sign in on this PC with your own account. Codex must report a five-hour or weekly window for the percentage to appear.
+2. Save **WeeklyMeter.exe** in a writable folder you plan to keep and run it. The Windows x64 build includes .NET. There is no Windows Authenticode certificate, so Windows may display an unknown publisher warning.
 3. Drag the widget to move it. Click it for usage details and activity. Click outside the panel or use × to collapse it. Running the executable again opens the panel.
 
-**Start with Windows** is optional and initially off. If enabled, the widget registers the current executable under the current user's Windows Run key. Disable it before moving or deleting the file. **Exit** stops the widget and its private Codex client. The only local preferences are that optional startup entry and the position saved after a drag in `%LOCALAPPDATA%\WeeklyMeter\position.txt`.
+**Start with Windows** is optional and initially off. If enabled, the widget registers the current executable under the current user's Windows Run key. Disable it before moving or deleting the file. **Exit** stops the widget and its private Codex client. The widget saves the position after a drag in `%LOCALAPPDATA%\WeeklyMeter\position.txt` and your window and update choices in `settings.json` there.
 
-## Weekly reset
+## Choose an allowance
 
-After the first reading establishes a baseline, a renewed weekly window triggers a three-second confetti animation and a short chime. A substantial early refill to full can also trigger it. The widget waits for Codex to report the change. Use the bell beside Refresh to preview the effect without spending a reset or clearing a pending alert.
+Click **Weekly** or **5 hours** at the top of the panel. Each has its own remaining percentage, estimate, reset time and alert history. A **5h** badge marks the short window. While the microphone indicator is lit, **5h** moves beside the percentage.
+
+The widget uses the actual windows reported by Codex. If only one is available, it selects that one and dims the other. When both are available, it starts with weekly and remembers your choice. Hover over either option to see the last reading. Switching changes what the widget displays. It does not change the limits on your account.
+
+## Updates
+
+**Coming from v1.2.1 or earlier?** Click **Exit** on the old overlay, replace the executable with the [latest download](https://github.com/i-am-confucious/weekly-meter/releases/latest/download/WeeklyMeter.exe) and run it once.
+
+**Auto-update** is on by default in v1.3.0 and later. The standalone app checks GitHub at startup and every six hours. It retries a failed check after an hour. It downloads new stable releases, waits until you finish using the panel and restarts in place. Your position, startup setting and selected window survive the restart. Turn off **Auto-update** for manual updates only. **Check** checks for and installs the latest verified release.
+
+Checks use the public GitHub releases API. No account details, usage data or chats are sent with those requests. The updater verifies a separate publisher signature covering the version and executable SHA-256, checks the downloaded bytes and retains the previous executable until the replacement starts. The app handles the `.sig` file automatically. A source push alone does not trigger an update.
+
+## Reset alerts
+
+After the first reading establishes a baseline, a renewal of the selected window triggers a three-second confetti animation and a short chime. A substantial early refill to full can also trigger it. The widget waits for Codex to report the change. Use the bell beside Refresh to preview the effect without spending a reset or clearing a pending alert.
 
 If Windows is locked, disconnected, showing a screen saver or secure prompt, or idle for at least 60 seconds, the alert waits for your return. The widget checks the last input time and desktop status only when an alert is pending. It records no keystrokes. Missed resets combine into one alert. Reduced motion in Windows keeps the confirmation and removes the moving confetti. Sound follows your existing Windows volume and mute settings.
 
-To avoid repeats after restarting, the widget keeps a small per-account marker under `%LOCALAPPDATA%\WeeklyMeter`. Its filename uses a digest of the account identifier. It stores a reset timestamp and flags for refill detection and pending delivery. It contains no sign-in credentials, raw account ID or chat content.
+To avoid repeats after restarting, the widget keeps a small marker per account and window under `%LOCALAPPDATA%\WeeklyMeter`. Its filename uses a digest of the account identifier. It stores a reset timestamp and flags for refill detection and pending delivery. It contains no sign-in credentials, raw account ID or chat content.
 
 ## Reading the display
 
-- **Percentage left** comes from the signed-in Codex account's seven-day window. The widget uses [Codex App Server](https://developers.openai.com/codex/app-server/) with a private standard input/output connection. It reads the account on launch, about every 30 seconds while connected, on relevant change notifications, and when you refresh. A failed refresh marks the last reading as stale. A past reset invalidates it.
-- **≈ time** estimates how long the remaining quota would last at the current pace. It updates on each account reading. If there are no recent changes yet, the first estimate uses the amount spent since the start of this seven-day window, inferred from the next reset. Time spent idle counts.
-- **Amber time** marks an early estimate based on less than 20 minutes of recent readings. Once usage moves, the estimate blends the recent pace with the weekly average. The weekly contribution fades to zero at 20 minutes. If the last 20 minutes show no change, the meter looks back up to two hours, then uses the weekly average if available. Hover or click to see which rate is in use. Estimates can change quickly because the account reports usage in percentage steps.
-- **Full** means the account reports 100% left. **Measuring** means the meter lacks both a usable weekly start time and a recent drop. If the next reset comes before the projected time to empty, the widget still displays the duration at this pace and flags the earlier reset in the panel.
+- **Percentage left** comes from the selected window. The widget uses [Codex App Server](https://developers.openai.com/codex/app-server/) with a private standard input/output connection. It reads both windows on launch, about every 30 seconds while connected, on relevant change notifications, and when you refresh. A failed refresh marks the last reading as stale. A past reset invalidates it.
+- **≈ time** estimates how long the remaining quota would last at the current pace. It updates on each account reading. If there are no recent changes yet, the first estimate uses the amount spent since the start of the selected window, inferred from the next reset. Time spent idle counts.
+- **Amber time** marks an early estimate based on less than 20 minutes of recent readings. Once usage moves, the estimate blends the recent pace with the average for this window. The average's contribution fades to zero at 20 minutes. If the last 20 minutes show no change, the meter looks back up to two hours, then uses the window average if available. Hover or click to see which rate is in use. Estimates can change quickly because the account reports usage in percentage steps.
+- **Full** means the account reports 100% left. **Measuring** means the meter lacks both a usable start time and a recent drop. If the next reset comes before the projected time to empty, the widget still displays the duration at this pace and flags the earlier reset in the panel.
 - **Active on this PC** refreshes every two seconds while open. It shows local Codex chats, agents, reviews, and tasks whose newest turn is still in progress with activity within ten minutes. A task can be waiting for a tool or input. **AI 5s ago** means a token report was recorded five seconds ago. **Open** or **Quiet** means no matching recent report was found. Hover over a name to see its full label and activity time. This cannot measure instantaneous compute, individual quota costs, or activity that is only on another device.
 
 ## Skydive
@@ -50,4 +64,10 @@ The local view uses Windows SQLite read-only access to Codex's turn and thread m
 
 With the .NET 10 SDK on Windows, run `dotnet publish WeeklyMeter/WeeklyMeter.csproj -c Release` from the repository root. The single executable appears in `WeeklyMeter/bin/Release/net10.0-windows/win-x64/publish`. The release includes the .NET and Windows Desktop runtimes. Their [licenses and notices](notices/) are embedded in the executable.
 
-To run the synthetic tests, enter each of the folders `rate-tests`, `reset-tests`, `activity-tests`, `usage-tests`, and `skydive-tests` and run `dotnet run`. In `activity-tests`, first run `python fixtures.py` to refresh the test timestamps. The fixtures use local test folders. The optional `dotnet run -- --live` in `skydive-tests` checks the local process and microphone state.
+To run the synthetic tests, enter each of the folders `rate-tests`, `reset-tests`, `activity-tests`, `usage-tests`, `release-tests`, and `skydive-tests` and run `dotnet run`. In `activity-tests`, first run `python fixtures.py` to refresh the test timestamps. The fixtures use local test folders. The optional `dotnet run -- --live` in `skydive-tests` checks the local process and microphone state.
+
+## Publishing updates
+
+Only the release publisher needs `publish-release`. The Windows user key store on the publishing machine holds a non-exportable P-256 signing key. Only its public verification key is embedded in the app. Publish a stable `vMAJOR.MINOR.PATCH` release with **WeeklyMeter.exe** and **WeeklyMeter.exe.sig** together. Before publishing, check the binary and run `dotnet run --project publish-release -- sign <path-to-WeeklyMeter.exe> <expected-SHA256> <ReleaseKey>` with the pinned public key in `WeeklyMeter/Meter.Updates.cs`.
+
+For a separate distribution, change the repository in `ReleaseClient.cs`, run `dotnet run --project publish-release -- init` on the publisher's PC and set the resulting public key before building. Retain access to the original Windows profile. A new key requires a transition release signed with the old key or a manual download.

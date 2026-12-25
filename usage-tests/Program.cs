@@ -23,9 +23,26 @@ Write("long", Header("A")+Token(3) + Record("response_item",new{text=new string(
 Write("many", Header("A")+Token(3,700)+Token(null)+Token(1,minutes:300)+Token(1,limit:"other")+Token(0,reset:112)
       +"{\"type\":\"token_count\"\n"+Token(65,60,second:true)+Token(65,60,second:true)+Token(85,10)+Token(95,5).TrimEnd());
 Write("meta",Record("session_meta",new{padding=new string('x',12000),creator_account_id="A"})+Token(49.5,80));
+var deadline = now.AddHours(4).ToUnixTimeSeconds();
+Write("both",Header("A") + Record("event_msg",new { type="token_count", rate_limits=new {
+    limit_id="codex",
+    primary=new { used_percent=5, window_minutes=10080, resets_at=deadline },
+    secondary=new { used_percent=40, window_minutes=300, resets_at=deadline }
+}},1200) + Token(45,700,reset:deadline,minutes:300) + Token(50,500,limit:"other",reset:deadline,minutes:300));
+Write("other-five",Header("B") + Token(10,1800,reset:deadline,minutes:300));
 var result=RecentUsage.Read(home,"A",111,now.AddMinutes(-10));
 Console.WriteLine(string.Join(",",result.Select(p=>p.Left)));
 if(!result.Select(p=>p.Left).SequenceEqual(new double[]{50.5,35,25,15}))throw new Exception("seed data mismatch");
 if(RecentUsage.Read(home,"B",111,now.AddMinutes(-10)).Single().Left!=98)throw new Exception("account filter");
 if(RecentUsage.Read(home,"A",112,now.AddMinutes(-10)).Single().Left!=100)throw new Exception("reset filter");
+const LimitWindow five = LimitWindow.FiveHour;
+if(RecentUsage.Read(home,"A",111,now.AddMinutes(-10),five).Single().Left!=99)throw new Exception("five-hour filter");
+if(!RecentUsage.Read(home,"A",deadline,now.AddHours(-2),five).Select(p=>p.Left).SequenceEqual(new double[]{60,55}))
+    throw new Exception("five-hour primary and secondary history");
+if(RecentUsage.Read(home,"A",deadline,now.AddHours(-2)).Single().Left!=95)throw new Exception("weekly sharing reset");
+var sample = new Snapshot(now,50,deadline,"A",five);
+var pace = new PaceHistory();
+if(pace.Observe(sample,home).Points!=10)throw new Exception("five-hour pace seed");
+if(pace.Observe(sample with {Window=LimitWindow.Weekly,Left=45},home).Points!=50)throw new Exception("weekly pace seed");
+if(pace.Observe(sample,home).Points!=10)throw new Exception("return to five-hour pace");
 Console.WriteLine("PASS");

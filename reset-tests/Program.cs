@@ -93,6 +93,48 @@ anonymous.Observe(Sample(-60, 12, 0, null));
 anonymous.Observe(Sample(10, 100, week, null));
 Check(!anonymous.Pending, "no reset attributed to an unknown account");
 
+const int fiveHours = 5 * 60 * 60;
+Snapshot Short(int seconds, double left, int resetOffset, string account = a) =>
+    Sample(seconds, left, resetOffset, account) with { Window = LimitWindow.FiveHour };
+
+var modes = Start("modes");
+modes.Observe(Sample(-90, 18, 0));
+modes.Observe(Short(-90, 100, 0));
+Check(!modes.Pending, "switching from low weekly to full five-hour quota with a shared deadline");
+modes.Observe(Short(-20, 78, 0));
+modes.Observe(Sample(-20, 17, 0));
+Check(!modes.Pending, "return to weekly before reset");
+modes.Observe(Short(1, 98, fiveHours));
+Check(modes.Pending, "five-hour rollover");
+modes.Pause();
+Check(!modes.Pending, "no alert in transit between modes");
+modes.Observe(Sample(-5, 16, 0));
+Check(!modes.Pending, "cached weekly reading cannot claim a five-hour alert");
+modes.Observe(Sample(2, 100, week));
+Check(modes.Pending && modes.TryDeliver(true, () => true), "weekly alert survives coincident five-hour reset");
+modes = Start("modes");
+modes.Observe(Sample(10, 99, week));
+Check(!modes.Pending, "weekly alert stays delivered after restart");
+modes.Observe(Short(10, 96, fiveHours, b));
+Check(!modes.Pending, "other account has no five-hour alert");
+modes.Observe(Short(12, 94, fiveHours));
+Check(modes.Pending && modes.TryDeliver(true, () => true), "five-hour alert survives restart and account switch");
+modes.Observe(Short(13, 93, fiveHours));
+Check(!modes.Pending, "five-hour alert delivered once");
+modes.Observe(Short(fiveHours + 1, 87, 2 * fiveHours));
+Check(modes.Pending, "subsequent five-hour window with lower quota");
+modes.Observe(Sample(15, 98, week));
+Check(!modes.Pending, "earlier weekly timestamp selects the weekly marker");
+
+var legacy = Start("legacy");
+string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(a)))[..32];
+string marker = Path.Combine(root, "legacy", $"reset-{digest}.json");
+File.WriteAllText(marker, $$"""{"Deadline":{{deadline}},"BelowFull":true,"Pending":false,"AlreadyRefilled":false}""");
+legacy.Observe(Short(1, 100, fiveHours));
+Check(!legacy.Pending, "first five-hour observation ignores the old weekly marker");
+legacy.Observe(Sample(1, 98, week));
+Check(legacy.Pending, "weekly marker from the previous release remains valid");
+
 string[] files = Directory.GetFiles(root, "*", SearchOption.AllDirectories);
 Check(files.Length > 0, "state written");
 foreach (var account in new[] { a, b })
@@ -113,6 +155,7 @@ namespace WeeklyMeter
 {
     internal static class RecentUsage
     {
-        public static List<(DateTimeOffset At, double Left)> Read(string home, string account, long reset, DateTimeOffset since) => [];
+        public static List<(DateTimeOffset At, double Left)> Read(string home, string account, long reset,
+            DateTimeOffset since, LimitWindow window = LimitWindow.Weekly) => [];
     }
 }

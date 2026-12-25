@@ -8,11 +8,11 @@ namespace WeeklyMeter;
 // Accept server observations only. The clock alone never grants a new allowance.
 internal sealed class ResetTracker(string directory)
 {
-    // Store one small record per local account. No names, account IDs or chat history.
+    // Each account and window has its own baseline and pending alert.
     private sealed record State(long? Deadline, bool BelowFull, bool Pending, bool AlreadyRefilled);
     private readonly Dictionary<string, State> known = new();
+    private readonly Dictionary<LimitWindow, DateTimeOffset> lastAt = new();
     private string? current;
-    private DateTimeOffset lastAt;
     internal bool Pending => current != null && known.TryGetValue(current, out var value) && value.Pending;
 
     internal void Pause() => current = null;
@@ -24,9 +24,15 @@ internal sealed class ResetTracker(string directory)
             Pause();
             return;
         }
-        if (snapshot.At < lastAt) return;
-        lastAt = snapshot.At;
         string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Account)))[..32];
+        // Keep the original weekly filenames across upgrades.
+        if (snapshot.Window == LimitWindow.FiveHour) key = "5h-" + key;
+        if (snapshot.At < lastAt.GetValueOrDefault(snapshot.Window))
+        {
+            if (current != key) Pause();
+            return;
+        }
+        lastAt[snapshot.Window] = snapshot.At;
         current = key;
         long now = snapshot.At.ToUnixTimeSeconds();
         if (snapshot.Reset <= now || !double.IsFinite(snapshot.Left) || snapshot.Left is < 0 or > 100) return;
