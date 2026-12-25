@@ -69,6 +69,29 @@ internal static class Desktop
     [DllImport("user32.dll")] private static extern bool GetMonitorInfoW(nint handle, ref MonitorInfo info);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint handle, out Rect rect);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint handle, nint after, int x, int y, int w, int h, uint flags);
+    [DllImport("user32.dll")] private static extern int GetWindowLongW(nint handle, int index);
+    [DllImport("user32.dll")] private static extern int SetWindowLongW(nint handle, int index, int value);
+
+    // A short, click-through effect beside the meter. Work in physical pixels
+    // so the toast follows the meter across monitors with different scaling.
+    internal static void PlaceEffect(Window effect, Window meter)
+    {
+        var hwnd = new WindowInteropHelper(effect).Handle;
+        const int exStyle = -20, transparent = 0x20, toolWindow = 0x80, noActivate = 0x08000000;
+        SetWindowLongW(hwnd, exStyle, GetWindowLongW(hwnd, exStyle) | transparent | toolWindow | noActivate);
+        if (!GetWindowRect(new WindowInteropHelper(meter).Handle, out var source) ||
+            !GetWindowRect(hwnd, out var rect)) return;
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfoW(MonitorFromRect(ref source, 2), ref info)) return;
+        var screen = info.Work;
+        int width = rect.Right - rect.Left, height = rect.Bottom - rect.Top;
+        int x = (source.Left + source.Right - width) / 2;
+        int y = source.Bottom + height * 3 / 4 <= screen.Bottom
+            ? source.Bottom - height / 5 : source.Top - height * 4 / 5;
+        x = Math.Clamp(x, screen.Left, Math.Max(screen.Left, screen.Right - width));
+        y = Math.Clamp(y, screen.Top, Math.Max(screen.Top, screen.Bottom - height));
+        SetWindowPos(hwnd, new nint(-1), x, y, 0, 0, 0x11);
+    }
 
     public static void Place(Window widget, bool restore)
     {

@@ -39,21 +39,42 @@ Pace Measure(params Snapshot[] samples)
     foreach (var sample in samples) result = history.Observe(sample);
     return result!;
 }
-Check("first reading",Measure(S(0,22)).Remaining == null);
+var first = Measure(S(0,75,reset:now.AddDays(6).ToUnixTimeSeconds()));
+Check("first reading based on one day",first.Source == PaceSource.WeekAverage && first.Early &&
+    first.Remaining == TimeSpan.FromHours(72) && Math.Abs(first.PerHour-25.0/24) < 1e-8);
+Check("no invented depletion at full quota", Measure(S(0,100)).Remaining == null);
+Check("no known reset date", Measure(S(0,22) with {Reset=null}).Remaining == null);
+Check("expired deadline", Measure(S(0,22,reset:now.ToUnixTimeSeconds())).Remaining == null);
+Check("future start", Measure(S(0,22,reset:now.AddDays(8).ToUnixTimeSeconds())).Remaining == null);
+Check("no elapsed time", Measure(S(0,22,reset:now.AddDays(7).ToUnixTimeSeconds())).Remaining == null);
 Check("empty now",Measure(S(0,0)).Remaining == TimeSpan.Zero);
-Check("warmup",Measure(S(0,80),S(14,20)).Remaining == null);
-Check("rapid",Measure(S(0,30),S(15,20)).Remaining == TimeSpan.FromMinutes(30));
+var firstDrop = Measure(S(0,6),S(0,5) with {At=now.AddSeconds(30)});
+Check("first half minute", firstDrop.Source==PaceSource.Blended && firstDrop.Early &&
+    firstDrop.Remaining>TimeSpan.FromMinutes(2.5) && firstDrop.Remaining<Measure(S(0,5)).Remaining);
+Check("immediate change without reset time", Measure(S(0,30) with {Reset=null},S(1,29) with {Reset=null}).Remaining == TimeSpan.FromMinutes(29));
+Check("same timestamp still finite",Measure(S(0,20),S(0,19)).Source == PaceSource.WeekAverage);
+Check("warmup",Measure(S(0,80),S(14,20)).Remaining > TimeSpan.Zero);
+Check("15 min still provisional",Measure(S(0,30),S(15,20)).Early);
+var before = Measure(S(0,30),S(20,20) with {At=now.AddMinutes(20).AddSeconds(-1)});
+var after = Measure(S(0,30),S(20,20));
+Check("threshold",before.Early && !after.Early && after.Source==PaceSource.Recent &&
+    after.Remaining==TimeSpan.FromMinutes(40));
+Check("smooth transition",(before.Remaining!.Value-after.Remaining!.Value).Duration()<TimeSpan.FromSeconds(3));
 Check("slow",Measure(S(0,23),S(120,22)).Remaining == TimeSpan.FromHours(44));
-Check("flat",Measure(S(0,22),S(120,22)).Remaining == null);
-Check("small",Measure(S(0,22.25),S(120,22)).Remaining == null);
-Check("realistic",Measure(S(0,24),S(60,23),S(80,22)).Remaining == TimeSpan.FromMinutes(880));
-Check("account change",Measure(S(0,40),S(80,22,"B")).Remaining == null);
-Check("reset change",Measure(S(0,40),S(80,22,reset:1800500000)).Remaining == null);
-Check("quota restored",Measure(S(0,40),S(40,30),S(50,35)).Remaining == null);
-Check("backward clock",Measure(S(0,40),S(40,30),S(30,22)).Remaining == null);
-Check("long gap",Measure(S(0,40),S(121,22)).Remaining == null);
+Check("flat",Measure(S(0,22),S(120,22)) is {Source:PaceSource.WeekAverage, Remaining:not null});
+Check("small",Measure(S(0,22.25),S(120,22)).Remaining == TimeSpan.FromHours(176));
+Check("recent burst takes priority",Measure(S(0,30),S(100,29),S(120,25)).Remaining == TimeSpan.FromMinutes(125));
+Check("slow rate retained after quiet period",Measure(S(0,12),S(100,11),S(120,11)).Remaining == TimeSpan.FromHours(22));
+Check("sparse samples",Measure(S(0,24),S(80,22)).Remaining == TimeSpan.FromMinutes(880));
+Check("recent 20 min",Measure(S(0,24),S(60,23),S(80,22)).Remaining == TimeSpan.FromMinutes(440));
+Check("account change",Measure(S(0,40),S(80,22,"B"))==Measure(S(80,22,"B")));
+Check("reset change",Measure(S(0,40),S(80,22,reset:1800500000))==Measure(S(80,22,reset:1800500000)));
+Check("quota restored",Measure(S(0,40),S(40,30),S(50,35))==Measure(S(50,35)));
+Check("backward clock",Measure(S(0,40),S(40,30),S(30,22))==Measure(S(30,22)));
+Check("long gap",Measure(S(0,40),S(121,22))==Measure(S(121,22)));
 Check("rolling cutoff",Measure(S(0,40),S(60,23),S(180,22)).Remaining == TimeSpan.FromHours(44));
-Check("duration rollover",Pace.Duration(TimeSpan.FromMinutes(599)) == "10h");
+Check("duration minute precision",Pace.Duration(TimeSpan.FromMinutes(599)) == "9h 59m");
+Check("duration rollover",Pace.Duration(TimeSpan.FromMinutes(599.6)) == "10h");
 Check("duration days",Pace.Duration(TimeSpan.FromHours(55)) == "2d 7h");
 Console.WriteLine($"{count - failures}/{count} passed");
 return failures;

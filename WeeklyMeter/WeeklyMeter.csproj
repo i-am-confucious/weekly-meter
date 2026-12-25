@@ -13,13 +13,14 @@
     <DebugType>none</DebugType>
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
     <AssemblyName>WeeklyMeter</AssemblyName>
-    <Version>1.1.1</Version>
+    <Version>1.2.1</Version>
     <ApplicationIcon>meter.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Product>Weekly Meter</Product>
     <Description>Weekly usage and local activity for Codex</Description>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Reset.wav" LogicalName="WeeklyMeter.Reset.wav" />
     <EmbeddedResource Include="../notices/*.txt" Link="notices/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

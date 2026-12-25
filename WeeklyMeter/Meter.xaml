@@ -79,6 +79,13 @@
               StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
               Data="M 13,5 A 5.9,5.9 0 1 0 13,9 M 13,1 V 5 H 9"/>
        </Button>
+       <Button x:Name="PreviewBell" DockPanel.Dock="Right" Width="28" Margin="0,0,2,0"
+               ToolTip="Preview reset animation and sound" Click="PreviewReset"
+               AutomationProperties.Name="Preview reset animation and sound">
+        <Path StrokeThickness="1.4" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+              Data="M 2,11 L 3.4,8.7 V 6 A 4.5,4.5 0 0 1 12.4,6 V 8.7 L 13.8,11 Z M 6.3,13.2 Q 7.9,15.6 9.5,13.2 M 7.9,0.2 V 1.4"/>
+       </Button>
        <TextBlock Text="Codex weekly" FontWeight="SemiBold" FontSize="15"/>
       </DockPanel>
       <DockPanel Margin="0,10,0,7">

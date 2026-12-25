@@ -12,6 +12,9 @@ public partial class Meter : Window
 {
     private readonly CancellationTokenSource exit = new();
     private readonly CodexClient client = new();
+    private readonly ResetTracker resets = new(System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WeeklyMeter"));
+    private Celebration? celebration;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private Snapshot? last;
     private Pace? pace;
@@ -52,6 +55,7 @@ public partial class Meter : Window
         Closed += (_, _) =>
         {
             timer.Stop();
+            celebration?.Close();
             SystemEvents.DisplaySettingsChanged -= DisplayChanged;
             SystemEvents.PowerModeChanged -= PowerChanged;
             exit.Cancel();
@@ -162,6 +166,7 @@ public partial class Meter : Window
     }
     private void Tick(object? sender, EventArgs e)
     {
+        TryCelebrate();
         if (Environment.TickCount64 - lastRequest > 2500) RefreshButton.IsEnabled = true;
         if (last != null && (last.ResetsAt <= DateTimeOffset.UtcNow || DateTimeOffset.UtcNow - last.At > TimeSpan.FromSeconds(65)))
         {
@@ -182,10 +187,46 @@ public partial class Meter : Window
         }
         problem = issue;
         Paint();
+        if (IsLoaded)
+        {
+            if (next != null) resets.Observe(next);
+            else if (issue is "Sign in to Codex" or "No weekly limit reported") resets.Pause();
+            TryCelebrate();
+        }
         if (Flyout.IsOpen && oldAccount != last?.Account)
         {
             Rows.Children.Clear();
             UpdateActivity();
+        }
+    }
+
+    private void TryCelebrate()
+    {
+        if (!resets.Pending || celebration != null || !IsVisible || exit.IsCancellationRequested) return;
+        resets.TryDeliver(Presence.IsActive(), () => ShowCelebration(false));
+    }
+
+    private void PreviewReset(object sender, RoutedEventArgs e)
+    {
+        Flyout.IsOpen = false;
+        ShowCelebration(true);
+    }
+
+    private bool ShowCelebration(bool preview)
+    {
+        if (celebration != null || exit.IsCancellationRequested) return false;
+        try
+        {
+            var effect = new Celebration(this, preview, last?.Left);
+            effect.Closed += (_, _) => celebration = null;
+            celebration = effect;
+            effect.Show();
+            return true;
+        }
+        catch
+        {
+            celebration = null;
+            return false;
         }
     }
 
@@ -219,6 +260,7 @@ public partial class Meter : Window
         ResetText.Text = reset;
         ResetText.Visibility = valid == null ? Visibility.Collapsed : Visibility.Visible;
         string detail;
+        Estimate.Foreground = (Brush)FindResource("Strong");
         Clock.Visibility = Visibility.Collapsed;
         if (valid == null)
         {
@@ -247,21 +289,29 @@ public partial class Meter : Window
         {
             string duration = Pace.Duration(remaining);
             bool resetFirst = valid.ResetsAt is DateTimeOffset due && due <= valid.At + remaining;
-            Estimate.Text = resetFirst ? "Reset first" : "≈" + duration;
-            Clock.Visibility = resetFirst ? Visibility.Collapsed : Visibility.Visible;
-            UntilEmpty.Text = resetFirst ? "Resets first" : $"≈{duration} until empty";
-            RateText.Text = $"{pace.PerHour:0.##}% per hour over {Pace.Duration(pace.Span)}" +
-                (resetFirst ? $". About {duration} of usage at this pace." : "");
-            detail = resetFirst ? $"Reset expected before depletion at {pace.PerHour:0.##}% per hour."
-                : $"About {duration} until empty at {pace.PerHour:0.##}% per hour.";
+            Estimate.Text = "≈" + duration;
+            if (pace.Early) Estimate.Foreground = ColorBrush("#F2C881");
+            Clock.Visibility = Visibility.Visible;
+            UntilEmpty.Text = resetFirst ? $"≈{duration} of usage" : $"≈{duration} until empty";
+            string hourly = pace.PerHour < .01 ? "<0.01%/h" : $"{pace.PerHour:0.##}%/h";
+            string basis = pace.Source switch
+            {
+                PaceSource.WeekAverage => $"Week average · {hourly}",
+                PaceSource.Blended => $"Early estimate · {hourly}\nBased on the last {Pace.Duration(pace.Span)} and this week’s average.",
+                _ => $"{(pace.Early ? "Early estimate · " : "")}{hourly} over {Pace.Duration(pace.Span)}"
+            };
+            if (pace.Source == PaceSource.WeekAverage && pace.Early)
+                basis = $"Early estimate · {hourly} this week";
+            RateText.Text = basis + (resetFirst ? "\nYour weekly allowance resets first." : "");
+            detail = $"{UntilEmpty.Text}\n{RateText.Text}";
         }
         else
         {
-            bool flat = pace?.Span.TotalMinutes >= 15;
-            Estimate.Text = flat ? "Steady" : "Measuring";
-            UntilEmpty.Text = flat ? "No recent drop" : "Measuring pace";
-            RateText.Text = flat ? $"No measurable change over {Pace.Duration(pace!.Span)}."
-                : "An estimate needs 15 minutes of readings and a measurable drop.";
+            bool full = left == 100;
+            Estimate.Text = full ? "Full" : "Measuring";
+            UntilEmpty.Text = full ? "No usage yet" : "Waiting for usage";
+            RateText.Text = full ? "Time remaining appears as soon as usage registers."
+                : "Waiting for a percentage change or a valid weekly reset time.";
             detail = RateText.Text;
         }
         string checkedAt = valid == null ? "" : $"\nChecked {valid.At.ToLocalTime():T}";
