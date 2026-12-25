@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishSingleFile>true</PublishSingleFile>
+    <DebugType>none</DebugType>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+    <AssemblyName>WeeklyMeter</AssemblyName>
+    <Version>1.1.1</Version>
+    <ApplicationIcon>meter.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Product>Weekly Meter</Product>
+    <Description>Weekly usage and local activity for Codex</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../notices/*.txt" Link="notices/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

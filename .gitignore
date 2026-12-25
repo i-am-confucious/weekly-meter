@@ -1,0 +1,25 @@
+bin/
+obj/
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.pdb
+*.zip
+*.exe
+*.dll
+*.log
+*.sqlite*
+*.db*
+*.jsonl
+.env*
+.codex/
+auth.json
+*.pem
+*.key
+*.pfx
+*.p12
+activity-tests/a b *
+usage-tests/test-data/
+__pycache__/
