@@ -149,7 +149,7 @@ internal sealed class CodexClient
         public async Task Initialize(CancellationToken token)
         {
             await Request(new { method = "initialize", id = ++serial,
-                @params = new { clientInfo = new { name = "weekly_meter", title = "Weekly Meter", version = "1.4.0" } } }, token);
+                @params = new { clientInfo = new { name = "weekly_meter", title = "Weekly Meter", version = "1.4.5" } } }, token);
             await process.StandardInput.WriteLineAsync("""{"method":"initialized"}""");
         }
         public Task<JsonElement> Read(CancellationToken token) =>

@@ -29,6 +29,23 @@ The widget uses the actual windows reported by Codex. If only one is available, 
 
 Checks use the public GitHub releases API. No account details, usage data or chats are sent with those requests. The updater verifies a separate publisher signature covering the version and executable SHA-256, checks the downloaded bytes and retains the previous executable until the replacement starts. The app handles the `.sig` file automatically. A source push alone does not trigger an update.
 
+## Balloons and settings
+
+A new task bubbles into the red count. When the count drops, a balloon splits away and floats up. If the meter is on your primary screen and a monitor shares the upper edge above the meter with enough room for the row, balloons keep rising to the top of that monitor. Otherwise they stay on the meter’s screen. Sweep the pointer across the balloons to pop them. Clicks pass through to other apps. The balloons reflect changes in local activity, including tasks that go quiet. Large changes use up to five bubbles at once. Once the row fills, balloons stack in the same space.
+
+Hold **Ctrl** to aim without popping. Hold the **left mouse button** too and move near the balloons to push them around. Release to let them settle. Start the drag on the meter to avoid clicking the app behind the balloons. The balloons nudge each other as they land or drift back.
+
+Click the meter and open the gear to change these settings.
+
+- **Task balloons** keeps departing balloons at the top. Turn it off to have them pop as they leave. **Clear balloons** removes the current row.
+- **Balloon pop sound** plays a short pop when you sweep across a balloon. **Balloon rustle** varies the sound of balloons brushing each other. Clearing balloons is silent.
+- **Merge sound** plays a quiet bloop when a bubble joins the count. **Split sound** plays a stretch as it leaves. Both work with **Task balloons** off.
+- **Animations** controls the moving count, balloons and reset animation. Turning it off or using Windows reduced motion also mutes the bubble sounds and preserves your choices.
+- **Volume** adjusts all Weekly Meter sounds. Set it to 0% to mute the meter. The default of 70% keeps the previous sound levels.
+- **Reset sound** controls the reset chime independently. Turning off both animations and reset sound silences reset alerts and hides the celebration.
+
+The meter keeps balloons in memory until popped, cleared, disabled, or the account changes or app exits. While balloons are present, it compares successive pointer positions locally and checks whether Ctrl and the left button are held. It saves no input history.
+
 ## Reset alerts
 
 After the first reading establishes a baseline, a renewal of the selected window triggers a three-second confetti animation and a short chime. A substantial early refill to full can also trigger it. The widget waits for Codex to report the change. Use the bell beside Refresh to preview the effect without spending a reset or clearing a pending alert.

@@ -29,6 +29,9 @@ public partial class Meter : Window
     private bool checkingSky;
     private SkydiveStatus? sky;
     private int? codexCount;
+    private int? badgeTarget;
+    private BadgeEffect? badgeEffect;
+    private readonly ScaleTransform badgeScale = new();
     private int? ActiveTotal => codexCount + (sky?.Running == true ? 1 : 0);
     private long skyReadAt;
     private string usageTip = "";
@@ -39,6 +42,10 @@ public partial class Meter : Window
     public Meter()
     {
         InitializeComponent();
+        ActiveBadge.RenderTransform = badgeScale;
+        ActiveBadge.RenderTransformOrigin = new Point(.5, .5);
+        LocationChanged += (_, _) => badgeEffect?.Close();
+        DpiChanged += (_, _) => badgeEffect?.Close();
         UpdateButtonLabel();
         Flyout.CustomPopupPlacementCallback = (size, target, _) =>
         [
@@ -51,6 +58,7 @@ public partial class Meter : Window
         Loaded += (_, _) =>
         {
             preferences = Preferences.Load();
+            InitializeSettings();
             AutoUpdate.IsChecked = preferences.AutoUpdate;
             InitializeNews();
             selected = preferences.FiveHours ? LimitWindow.FiveHour : LimitWindow.Weekly;
@@ -68,7 +76,10 @@ public partial class Meter : Window
         };
         Closed += (_, _) =>
         {
+            SaveVolume();
             timer.Stop();
+            badgeEffect?.Close();
+            ClearBalloons();
             celebration?.Close();
             SystemEvents.DisplaySettingsChanged -= DisplayChanged;
             SystemEvents.PowerModeChanged -= PowerChanged;
@@ -80,10 +91,10 @@ public partial class Meter : Window
     private void PowerChanged(object sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.Resume)
-            Dispatcher.InvokeAsync(() => { ClearWork(); ShowSkydive(SkydiveStatus.Unknown); CheckSkydive(); Paint(); client.Refresh(); });
+            Dispatcher.InvokeAsync(() => { badgeEffect?.Close(); ClearWork(); ShowSkydive(SkydiveStatus.Unknown); CheckSkydive(); Paint(); client.Refresh(); });
     }
     private void DisplayChanged(object? sender, EventArgs e) =>
-        Dispatcher.InvokeAsync(() => Desktop.Place(this, true));
+        Dispatcher.InvokeAsync(() => { Desktop.Place(this, true); balloonLayer?.Reposition(); });
 
     internal void Reveal()
     {
@@ -97,6 +108,12 @@ public partial class Meter : Window
     private void Pressed(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left) return;
+        // Give the wind gesture a safe starting point over the meter itself.
+        if (balloonLayer != null && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            e.Handled = true;
+            return;
+        }
         pressed = e.GetPosition(this);
         Chip.CaptureMouse();
     }
@@ -141,6 +158,7 @@ public partial class Meter : Window
     private void PanelClosed(object? sender, EventArgs e)
     {
         closedAt = Environment.TickCount64;
+        CloseSettings();
         ToolTipService.SetIsEnabled(Chip, true);
         ToolTipService.SetIsEnabled(TimeSlot, true);
         Rows.Children.Clear();
@@ -183,6 +201,7 @@ public partial class Meter : Window
     }
     private void Tick(object? sender, EventArgs e)
     {
+        if (balloonLayer != null && !MotionEnabled) ClearBalloons();
         TryCelebrate();
         ScheduleUpdate();
         if (Environment.TickCount64 - lastRequest > 2500) RefreshButton.IsEnabled = true;
@@ -255,6 +274,7 @@ public partial class Meter : Window
         }
         if (oldAccount != last?.Account)
         {
+            ClearBalloons();
             ClearWork();
             durations = [];
             refreshHistoryAt = default;
@@ -281,8 +301,15 @@ public partial class Meter : Window
         resets.TryDeliver(Presence.IsActive(), () => ShowCelebration(false));
     }
 
+    private int ResetVolume => preferences.ResetSound ? preferences.Volume : 0;
+
     private void PreviewReset(object sender, RoutedEventArgs e)
     {
+        if (!preferences.Animations && ResetVolume == 0)
+        {
+            SetStatus("Reset animations and sound are off in Settings.");
+            return;
+        }
         Flyout.IsOpen = false;
         ShowCelebration(true);
     }
@@ -290,9 +317,10 @@ public partial class Meter : Window
     private bool ShowCelebration(bool preview)
     {
         if (celebration != null || exit.IsCancellationRequested) return false;
+        if (!preferences.Animations && ResetVolume == 0) return true;
         try
         {
-            var effect = new Celebration(this, preview, last?.Left, selected);
+            var effect = new Celebration(this, preview, last?.Left, selected, MotionEnabled, ResetVolume);
             effect.Closed += (_, _) => celebration = null;
             celebration = effect;
             effect.Show();
@@ -433,6 +461,7 @@ public partial class Meter : Window
 
     internal void ShowSkydive(SkydiveStatus status)
     {
+        bool knownChange = sky?.Running != null && status.Running != null;
         sky = status;
         SkyCaption.Text = status.Caption;
         SkyState.Text = status.Status;
@@ -445,7 +474,7 @@ public partial class Meter : Window
         UpdateIcon();
         System.Windows.Automation.AutomationProperties.SetName(SkyRow,
             $"Skydive, {status.Caption}, {status.Status}");
-        UpdateCount();
+        UpdateCount(knownChange);
         UpdateTip();
     }
 
@@ -465,15 +494,50 @@ public partial class Meter : Window
         UpdateTip();
     }
 
-    private void UpdateCount()
+    private void UpdateCount(bool animate = true)
     {
         // Both views use the same total. A listening Skydive process still counts once.
         int? total = ActiveTotal;
         Count.Text = total?.ToString() ?? "–";
-        ActiveNumber.Text = total > 0 ? Count.Text : "";
-        ActiveBadge.Visibility = total > 0 ? Visibility.Visible : Visibility.Collapsed;
         System.Windows.Automation.AutomationProperties.SetName(ActiveBadge,
             total == null ? "" : $"{total} active on this PC");
+        if (total == badgeTarget) return;
+        int? previous = badgeTarget;
+        if (total != null && animate) badgeEffect?.FinishDepartures();
+        badgeEffect?.Close();
+        badgeTarget = total;
+        if (animate && previous is int from && total is int to && IsVisible && IsLoaded &&
+            pressed == null && celebration == null && MotionEnabled)
+        {
+            try
+            {
+                var effect = new BadgeEffect(this, new BadgeMotion(from, to), preferences.Balloons);
+                badgeEffect = effect;
+                effect.Closed += (_, _) =>
+                {
+                    if (badgeEffect != effect) return;
+                    badgeEffect = null;
+                    PaintBadge(badgeTarget);
+                };
+                effect.Show();
+                return;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // A transient effect must never make activity reporting unavailable.
+                badgeEffect?.Close();
+                badgeEffect = null;
+            }
+        }
+        PaintBadge(total);
+    }
+
+    internal void PaintBadge(int? total, double scale = 1)
+    {
+        ActiveNumber.Text = total > 0 ? total.Value.ToString() : "";
+        ActiveBadge.Visibility = total > 0 ? Visibility.Visible : Visibility.Collapsed;
+        badgeScale.ScaleX = scale;
+        badgeScale.ScaleY = 1 + .8 * (scale - 1);
     }
 
     private async void UpdateActivity()

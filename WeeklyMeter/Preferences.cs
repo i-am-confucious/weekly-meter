@@ -5,6 +5,16 @@ namespace WeeklyMeter;
 
 internal sealed record Preferences(bool FiveHours = false, bool AutoUpdate = true, string? LastReadVersion = null)
 {
+    public bool Animations { get; init; } = true;
+    public bool Balloons { get; init; } = true;
+    public bool PopSound { get; init; } = true;
+    public bool MergeSound { get; init; } = true;
+    public bool SplitSound { get; init; } = true;
+    public bool RubSound { get; init; } = true;
+    public bool ResetSound { get; init; } = true;
+    private readonly int volume = 70;
+    public int Volume { get => volume; init => volume = Math.Clamp(value, 0, 100); }
+
     // Earlier versions had no read marker. A fresh installation has no previous profile.
     internal bool HasNews(Version installed, bool returning) =>
         Version.TryParse(LastReadVersion, out var read) ? read < installed : returning;

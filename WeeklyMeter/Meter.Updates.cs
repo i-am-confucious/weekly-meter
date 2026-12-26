@@ -17,9 +17,8 @@ public partial class Meter
 
     // Keep these notes inside the signed app so they are available offline after restart.
     private const string Changes =
-        "Smart time is now the default. The brain means the estimate accounts for tasks finishing. Hover over the time to see Continuous at your current pace.\n\n" +
-        "Open the meter to see estimated time and tokens left for tasks with enough history.\n\n" +
-        "A yellow bulb means an update is available. The yellow ! shows what changed after an update.";
+        "Task balloons float onto a monitor directly above your primary screen. They rustle as they nudge each other.\n\n" +
+        "Sweep to pop or hold Ctrl and drag from the meter to blow them around. Release to let them settle. Open the gear to adjust volume or mute individual sounds.";
 
     private void InitializeNews()
     {

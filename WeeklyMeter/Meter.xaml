@@ -135,12 +135,28 @@
               StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
               Data="M 13,5 A 5.9,5.9 0 1 0 13,9 M 13,1 V 5 H 9"/>
        </Button>
-       <Button x:Name="PreviewBell" DockPanel.Dock="Right" Width="28" Margin="0,0,2,0"
-               ToolTip="Preview reset animation and sound" Click="PreviewReset"
-               AutomationProperties.Name="Preview reset animation and sound">
+       <Button x:Name="PreviewBell" DockPanel.Dock="Right" Width="26" Padding="4,2"
+               ToolTip="Preview reset alert" Click="PreviewReset"
+               AutomationProperties.Name="Preview reset alert">
         <Path StrokeThickness="1.4" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
               StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
               Data="M 2,11 L 3.4,8.7 V 6 A 4.5,4.5 0 0 1 12.4,6 V 8.7 L 13.8,11 Z M 6.3,13.2 Q 7.9,15.6 9.5,13.2 M 7.9,0.2 V 1.4"/>
+       </Button>
+       <Button x:Name="SettingsButton" DockPanel.Dock="Right" Width="26" Padding="4,2"
+               ToolTip="Settings" Click="ToggleSettings" AutomationProperties.Name="Settings">
+        <Button.Style>
+         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+          <Style.Triggers>
+           <DataTrigger Binding="{Binding ElementName=SettingsSection, Path=Visibility}" Value="Visible">
+            <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+            <Setter Property="Background" Value="#24403D"/>
+           </DataTrigger>
+          </Style.Triggers>
+         </Style>
+        </Button.Style>
+        <Path StrokeThickness="1.35" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+              StrokeLineJoin="Round"
+              Data="M 6.6,1 H 9.4 L 9.9,2.9 11.3,3.7 13.2,3.3 14.6,5.7 13.2,7.2 V 8.8 L 14.6,10.3 13.2,12.7 11.3,12.3 9.9,13.1 9.4,15 H 6.6 L 6.1,13.1 4.7,12.3 2.8,12.7 1.4,10.3 2.8,8.8 V 7.2 L 1.4,5.7 2.8,3.3 4.7,3.7 6.1,2.9 Z M 5.6,8 A 2.4,2.4 0 1 1 10.4,8 A 2.4,2.4 0 1 1 5.6,8"/>
        </Button>
        <StackPanel Orientation="Horizontal">
         <TextBlock Text="Codex" FontWeight="SemiBold" FontSize="15" Margin="0,0,9,0"/>
@@ -194,6 +210,98 @@
       <TextBlock x:Name="ResetText" Foreground="{StaticResource Secondary}" FontSize="12.5" Margin="0,3,0,0"
                  TextWrapping="Wrap"/>
       <Border Margin="0,15,0,12" Height="1" Background="{StaticResource Line}"/>
+      <StackPanel x:Name="SettingsSection" Visibility="Collapsed">
+       <DockPanel Margin="0,-4,0,4">
+        <Button x:Name="BackToActivity" DockPanel.Dock="Right" Content="Back to activity" FontSize="12"
+                Margin="0,0,-5,0" Click="ToggleSettings"/>
+        <TextBlock Text="Settings" FontSize="13.5" FontWeight="SemiBold"/>
+       </DockPanel>
+       <DockPanel>
+        <CheckBox x:Name="ResetSoundToggle" DockPanel.Dock="Right" Width="120" Content="Reset sound" Click="ChangeMotionSetting" Height="28"
+                  Template="{Binding ElementName=Launch, Path=Template}" Cursor="Hand" FontSize="12"
+                  Foreground="{StaticResource Secondary}" VerticalContentAlignment="Center"
+                  ToolTip="Play the chime when your allowance resets, even if animations are off."/>
+        <CheckBox x:Name="AnimationsToggle" Content="Animations" Click="ChangeMotionSetting" Height="28"
+                 Template="{Binding ElementName=Launch, Path=Template}" Cursor="Hand" FontSize="12"
+                 Foreground="{StaticResource Secondary}" HorizontalAlignment="Left" VerticalContentAlignment="Center"
+                 ToolTip="Animate the active count, balloons and reset alerts."/>
+       </DockPanel>
+       <DockPanel>
+        <Button x:Name="ClearBalloonsButton" DockPanel.Dock="Right" Content="Clear balloons" FontSize="12"
+                Margin="0,0,-5,0" Click="ClearBalloonsClicked" ToolTip="Remove all task balloons from the screen."/>
+        <CheckBox x:Name="BalloonsToggle" Content="Task balloons" Click="ChangeMotionSetting"
+                  Template="{Binding ElementName=Launch, Path=Template}" Cursor="Hand" FontSize="12"
+                  Foreground="{StaticResource Secondary}" HorizontalAlignment="Left" VerticalAlignment="Center"
+                  ToolTipService.ShowOnDisabled="True"/>
+       </DockPanel>
+       <DockPanel>
+        <CheckBox x:Name="MergeSoundToggle" DockPanel.Dock="Right" Width="120" Content="Merge sound" Click="ChangeMotionSetting" Height="28"
+                  Template="{Binding ElementName=Launch, Path=Template}" Cursor="Hand" FontSize="12"
+                  Foreground="{StaticResource Secondary}" VerticalContentAlignment="Center"
+                  ToolTipService.ShowOnDisabled="True"/>
+        <CheckBox x:Name="PopSoundToggle" Content="Balloon pop sound" Click="ChangeMotionSetting" Height="28"
+                  Template="{Binding ElementName=Launch, Path=Template}" Cursor="Hand" FontSize="12"
+                  Foreground="{StaticResource Secondary}" HorizontalAlignment="Left" VerticalContentAlignment="Center"
+                  ToolTipService.ShowOnDisabled="True"/>
+       </DockPanel>
+       <DockPanel>
+        <CheckBox x:Name="SplitSoundToggle" DockPanel.Dock="Right" Width="120" Content="Split sound" Click="ChangeMotionSetting" Height="28"
+                  Template="{Binding ElementName=Launch, Path=Template}" Cursor="Hand" FontSize="12"
+                  Foreground="{StaticResource Secondary}" VerticalContentAlignment="Center" ToolTipService.ShowOnDisabled="True"/>
+        <CheckBox x:Name="RubSoundToggle" Content="Balloon rustle" Click="ChangeMotionSetting" Height="28"
+                  Template="{Binding ElementName=Launch, Path=Template}" Cursor="Hand" FontSize="12"
+                  Foreground="{StaticResource Secondary}" HorizontalAlignment="Left" VerticalContentAlignment="Center"
+                  ToolTipService.ShowOnDisabled="True"/>
+       </DockPanel>
+       <DockPanel Height="28">
+        <TextBlock Text="Volume" FontSize="12" Foreground="{StaticResource Secondary}" Margin="0,0,12,0"/>
+        <TextBlock x:Name="VolumePercent" DockPanel.Dock="Right" Width="40" TextAlignment="Right" FontSize="12"
+                   Foreground="{StaticResource Secondary}" Text="{Binding ElementName=VolumeSlider, Path=Value, StringFormat='{}{0:0}%'}"/>
+        <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
+                IsMoveToPointEnabled="True" TickFrequency="1" IsSnapToTickEnabled="True" Cursor="Hand"
+                ValueChanged="ChangeVolume" AutomationProperties.Name="Weekly Meter volume"
+                ToolTip="Adjust all Weekly Meter sounds. Set to 0% to mute.">
+         <Slider.Template>
+          <ControlTemplate TargetType="Slider">
+           <Grid Background="Transparent">
+            <Grid.Resources>
+             <Style TargetType="RepeatButton">
+              <Setter Property="Focusable" Value="False"/>
+              <Setter Property="Template">
+               <Setter.Value>
+                <ControlTemplate TargetType="RepeatButton">
+                 <Grid Background="Transparent">
+                  <Border Height="4" CornerRadius="2" Background="{TemplateBinding Background}"/>
+                 </Grid>
+                </ControlTemplate>
+               </Setter.Value>
+              </Setter>
+             </Style>
+            </Grid.Resources>
+            <Track x:Name="PART_Track">
+             <Track.DecreaseRepeatButton>
+              <RepeatButton Command="Slider.DecreaseLarge" Background="{StaticResource Accent}"/>
+             </Track.DecreaseRepeatButton>
+             <Track.IncreaseRepeatButton>
+              <RepeatButton Command="Slider.IncreaseLarge" Background="#434C58"/>
+             </Track.IncreaseRepeatButton>
+             <Track.Thumb>
+              <Thumb Width="12">
+               <Thumb.Template>
+                <ControlTemplate TargetType="Thumb">
+                 <Grid Background="Transparent"><Ellipse Height="12" Fill="{StaticResource Accent}"/></Grid>
+                </ControlTemplate>
+               </Thumb.Template>
+              </Thumb>
+             </Track.Thumb>
+            </Track>
+           </Grid>
+          </ControlTemplate>
+         </Slider.Template>
+        </Slider>
+       </DockPanel>
+      </StackPanel>
+      <StackPanel x:Name="ActivitySection">
       <DockPanel>
        <Border DockPanel.Dock="Right" CornerRadius="9" Padding="6,1" Background="#303741" MinWidth="22">
         <TextBlock x:Name="Count" Text="–" Foreground="{StaticResource Secondary}" FontSize="12" HorizontalAlignment="Center"/>
@@ -232,6 +340,7 @@
                     VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
        <StackPanel x:Name="Rows"/>
       </ScrollViewer>
+      </StackPanel>
       <Border Margin="0,12,0,7" Height="1" Background="{StaticResource Line}"/>
       <DockPanel>
        <Button x:Name="ExitButton" DockPanel.Dock="Right" Content="Exit" Click="ExitApp" FontSize="12" Padding="8,3" Margin="0,0,-5,0" ToolTip="Quit Weekly Meter"/>

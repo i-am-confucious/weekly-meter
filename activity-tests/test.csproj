@@ -5,5 +5,13 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../WeeklyMeter/Activity.cs" Link="Activity.cs"/></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../WeeklyMeter/Activity.cs" Link="Activity.cs"/>
+    <Compile Include="../WeeklyMeter/BadgeMotion.cs" Link="BadgeMotion.cs"/>
+    <Compile Include="../WeeklyMeter/BalloonPop.cs" Link="BalloonPop.cs"/>
+    <EmbeddedResource Include="../WeeklyMeter/Pop.wav" LogicalName="WeeklyMeter.Pop.wav"/>
+    <EmbeddedResource Include="../WeeklyMeter/Merge.wav" LogicalName="WeeklyMeter.Merge.wav"/>
+    <EmbeddedResource Include="../WeeklyMeter/Split.wav" LogicalName="WeeklyMeter.Split.wav"/>
+    <EmbeddedResource Include="../WeeklyMeter/Rub.wav" LogicalName="WeeklyMeter.Rub.wav"/>
+  </ItemGroup>
 </Project>

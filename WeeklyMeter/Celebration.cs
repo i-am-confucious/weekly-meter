@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Media;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -13,11 +14,12 @@ internal sealed class Celebration : Window
 {
     private readonly Burst artwork;
     private readonly Stopwatch elapsed = new();
+    private readonly bool playMotion;
     private readonly DispatcherTimer end = new() { Interval = TimeSpan.FromSeconds(3.15) };
     private SoundPlayer? sound;
     private Stream? stream;
 
-    internal Celebration(Window meter, bool preview, double? remaining, LimitWindow window = LimitWindow.Weekly)
+    internal Celebration(Window meter, bool preview, double? remaining, LimitWindow window, bool animate, int volume)
     {
         Owner = meter;
         Title = Burst.Heading(window) + (preview ? " preview" : "");
@@ -32,24 +34,30 @@ internal sealed class Celebration : Window
         Background = Brushes.Transparent;
         ShowActivated = ShowInTaskbar = Focusable = IsHitTestVisible = false;
         Topmost = true;
-        artwork = new Burst(preview, remaining, SystemParameters.ClientAreaAnimation, window);
+        artwork = new Burst(preview, remaining, animate, window);
         Content = artwork;
         SourceInitialized += (_, _) => Desktop.PlaceEffect(this, meter);
         Loaded += (_, _) =>
         {
             Desktop.PlaceEffect(this, meter);
+            if (volume <= 0) return;
             try
             {
-                stream = typeof(Celebration).Assembly.GetManifestResourceStream("WeeklyMeter.Reset.wav");
-                if (stream != null)
-                {
-                    sound = new SoundPlayer(stream);
-                    sound.Load();
-                }
+                using var source = typeof(Celebration).Assembly.GetManifestResourceStream("WeeklyMeter.Reset.wav");
+                if (source == null) return;
+                var bytes = new byte[source.Length];
+                source.ReadExactly(bytes);
+                // Embedded stereo PCM16 with a canonical WAV header.
+                if (!bytes.AsSpan(36, 4).SequenceEqual("data"u8) || BitConverter.ToInt16(bytes, 34) != 16) return;
+                BalloonPop.Scale(MemoryMarshal.Cast<byte, short>(bytes.AsSpan(44)), volume);
+                stream = new MemoryStream(bytes);
+                sound = new SoundPlayer(stream);
+                sound.Load();
             }
             catch { sound?.Dispose(); sound = null; }
         };
         ContentRendered += Start;
+        playMotion = animate;
         end.Tick += (_, _) => Close();
         Closed += (_, _) =>
         {
@@ -67,12 +75,8 @@ internal sealed class Celebration : Window
         ContentRendered -= Start;
         elapsed.Start();
         end.Start();
-        CompositionTarget.Rendering += Draw;
-        try
-        {
-            if (sound != null) sound.Play();
-            else SystemSounds.Asterisk.Play();
-        }
+        if (playMotion) CompositionTarget.Rendering += Draw;
+        try { sound?.Play(); }
         catch { /* A disconnected output device must not interrupt the display. */ }
     }
 
@@ -148,7 +152,7 @@ internal sealed class Burst : FrameworkElement
         double appear = Smooth((t + .025) / .16);
         var origin = new Point(RenderSize.Width / 2, RenderSize.Height / 2);
         dc.PushTransform(new TranslateTransform(origin.X, origin.Y));
-        dc.PushOpacity(appear * (1 - exit));
+        dc.PushOpacity(animate ? appear * (1 - exit) : 1);
         if (animate)
         {
             foreach (var p in pieces) DrawPiece(dc, p, t - p.Delay);

@@ -78,9 +78,28 @@ internal static class Desktop
     [DllImport("user32.dll")] private static extern int GetWindowLongW(nint handle, int index);
     [DllImport("user32.dll")] private static extern int SetWindowLongW(nint handle, int index, int value);
 
-    // A short, click-through effect beside the meter. Work in physical pixels
-    // so the toast follows the meter across monitors with different scaling.
-    internal static void PlaceEffect(Window effect, Window meter)
+    // A balloon can rise through a shared edge into the display directly above
+    // the primary. Probe at the badge, so an offset screen or a gap can't send
+    // the balloon into an invisible part of the virtual desktop.
+    private static Rect BalloonCeiling(MonitorInfo source, int badgeX, int width)
+    {
+        const uint primary = 1;
+        if ((source.Flags & primary) == 0) return source.Work;
+        var top = source.Area.Top;
+        var probe = new Rect { Left = badgeX, Right = badgeX + 1, Top = top - 1, Bottom = top };
+        var monitor = MonitorFromRect(ref probe, 0);
+        var above = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor == 0 || !GetMonitorInfoW(monitor, ref above) || above.Area.Bottom != top)
+            return source.Work;
+        var shared = above.Work;
+        shared.Left = Math.Max(shared.Left, source.Work.Left);
+        shared.Right = Math.Min(shared.Right, source.Work.Right);
+        return shared.Right - shared.Left >= width && badgeX >= shared.Left && badgeX < shared.Right
+            ? shared : source.Work;
+    }
+
+    // Position click-through effects in physical pixels across mixed-DPI monitors.
+    internal static void PlaceEffect(Window effect, Window meter, Point? anchor = null, bool dockTop = false)
     {
         var hwnd = new WindowInteropHelper(effect).Handle;
         const int exStyle = -20, transparent = 0x20, toolWindow = 0x80, noActivate = 0x08000000;
@@ -94,8 +113,14 @@ internal static class Desktop
         int x = (source.Left + source.Right - width) / 2;
         int y = source.Bottom + height * 3 / 4 <= screen.Bottom
             ? source.Bottom - height / 5 : source.Top - height * 4 / 5;
+        if (anchor is Point center)
+        {
+            if (dockTop) screen = BalloonCeiling(info, (int)Math.Round(center.X), width);
+            x = (int)Math.Round(center.X) - width / 2;
+            y = (int)Math.Round(center.Y) - height / 2;
+        }
         x = Math.Clamp(x, screen.Left, Math.Max(screen.Left, screen.Right - width));
-        y = Math.Clamp(y, screen.Top, Math.Max(screen.Top, screen.Bottom - height));
+        y = dockTop ? screen.Top : Math.Clamp(y, screen.Top, Math.Max(screen.Top, screen.Bottom - height));
         SetWindowPos(hwnd, new nint(-1), x, y, 0, 0, 0x11);
     }
 

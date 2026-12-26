@@ -117,4 +117,75 @@ Assert(Sample(oversized+Token(2,105)) is {Tokens:null,Reported:not null},"partia
 Assert(Sample(oversized+Token(65,105)+Token(10,210)) is {Tokens.Fresh:65},"bounded tail with full minute coverage");
 Assert(Sample(oversized+Start("T",30)+Token(5,105)) is {Tokens.Fresh:65},"young turn entirely in tail");
 Assert(Activity.WithUsage(path,Path.Combine(path,"rollout-b.jsonl"),local,now).Tokens==null,"outside sessions");
+
+foreach (var (start, end) in new[] { (0, 1), (1, 0), (9, 10), (10, 9), (2, 6), (12, 3),
+                                   (0, int.MaxValue), (int.MaxValue, 0) })
+{
+    var motion = new BadgeMotion(start, end);
+    string label = $"badge {start} to {end}";
+    Assert(motion.Rising == (end > start) && motion.Drops == Math.Min(5, Math.Abs(end - start)), label + " batching");
+    Assert(motion.Duration is > 0 and < 2 && motion.CountAt(0) == start, label + " start");
+    // A delayed frame can jump straight to the final contact without replaying earlier frames.
+    Assert(motion.CountAt(motion.Contact(motion.Drops - 1)) == end, label + " skipped frames");
+    int previous = start;
+    for (int i = 0; i < motion.Drops; i++)
+    {
+        double contact = motion.Contact(i);
+        Assert(contact > (i == 0 ? 0 : motion.Contact(i - 1)) && contact < motion.Duration, label + " timing");
+        Assert(motion.CountAt(Math.BitDecrement(contact)) == previous, label + " before contact");
+        int next = motion.CountAt(contact);
+        Assert(motion.Rising ? next > previous && next <= end : next < previous && next >= end, label + " step");
+        Assert(motion.ScaleAt(contact) is > 0 and < double.PositiveInfinity, label + " scale");
+        previous = next;
+    }
+    Assert(motion.CountAt(motion.Duration + 1) == end && motion.ScaleAt(motion.Duration) == 1, label + " settled");
+}
+// Test the same embedded sample and mixing code without opening an audio device.
+var merge = BalloonPop.MergeSample;
+var split = BalloonPop.SplitSample;
+var rub = BalloonPop.RenderRub(110, 0);
+for (int i = 0; i < BalloonPop.RubCount; i++)
+{
+    var brush = BalloonPop.RenderRub(28, i);
+    var bump = BalloonPop.RenderRub(175, i);
+    Assert(brush.Max() < bump.Max() && bump.Max() < 2500 && bump[^1] == 0, "natural contact levels");
+    Assert(BalloonPop.NextRub(i) != i, "avoid immediate repeats");
+    for (int j = 0; j < i; j++)
+        Assert(!brush.SequenceEqual(BalloonPop.RenderRub(28, j)), "distinct rustles");
+}
+Assert(split.Length is > 16000 and < 23000 && rub.Length == 16320, "short stretch and rub");
+foreach (var cue in new[] { merge, split, rub, BalloonPop.Render(1, 0) })
+{
+    var pcm = cue.ToArray();
+    int Peak() => pcm.Max(v => Math.Abs((int)v));
+    int peak = Peak();
+    Assert(cue[^1] == 0 && peak is > 800 and <= 9200, "tapered cue");
+    BalloonPop.Scale(pcm, 70);
+    Assert(pcm.SequenceEqual(cue), "default level");
+    BalloonPop.Scale(pcm, 100);
+    Assert(Peak() > peak && Peak() < 32767, "boost without clipping");
+    BalloonPop.Scale(pcm, 25);
+    Assert(Peak() > 0 && Peak() < peak, "quiet playback");
+    BalloonPop.Scale(pcm, 0);
+    Assert(Peak() == 0, "silent at zero");
+}
+var leaving = new BadgeMotion(10, 1);
+for (int i = 0; i < leaving.Drops; i++)
+    Assert(leaving.SplitCue(i) > 0 && leaving.SplitCue(i) < leaving.Contact(i) &&
+           leaving.SplitCue(i) + split.Length / 48000d > leaving.Contact(i), "stretch spans release");
+Assert(merge.Length is > 4800 and < 11000 && merge[^1] == 0, "short, tapered merge sound");
+Assert(merge.Take(960).Max(v => Math.Abs((int)v)) is > 1000 and < 4000, "quiet, prompt merge onset");
+Assert(merge.Max(v => Math.Abs((int)v)) < BalloonPop.Render(1, 0).Max(v => Math.Abs((int)v)) / 2,
+    "merge softer than pop");
+Assert(new BadgeMotion(2,3).Contact(0) == BadgeMotion.MergeAt &&
+       new BadgeMotion(2,1).Contact(0) == BadgeMotion.SplitAt, "contact and count share a clock");
+Assert(!BalloonPop.Render(1, 0).SequenceEqual(BalloonPop.Render(1, 1)), "pop pitch varies");
+foreach (int hits in new[] { 1, 2, 5, 24 })
+{
+    var pcm = BalloonPop.Render(hits, 0);
+    Assert(BalloonPop.Spacing(hits) * (hits - 1) <= .121, "bounded sweep duration");
+    Assert(pcm.Length < 12000 && pcm[^1] == 0, "pop ends quietly within 250 ms");
+    Assert(pcm.Max(v => Math.Abs((int)v)) is > 6000 and <= 9200, "consistent pop level");
+    Assert(pcm.Take(720).Any(v => Math.Abs((int)v) > 4000), "pop heard within 15 ms");
+}
 Console.WriteLine("PASS");

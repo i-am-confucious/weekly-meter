@@ -13,7 +13,7 @@
     <DebugType>none</DebugType>
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
     <AssemblyName>WeeklyMeter</AssemblyName>
-    <Version>1.4.0</Version>
+    <Version>1.4.5</Version>
     <ApplicationIcon>meter.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Product>Weekly Meter</Product>
@@ -21,6 +21,10 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Reset.wav" LogicalName="WeeklyMeter.Reset.wav" />
+    <EmbeddedResource Include="Pop.wav" LogicalName="WeeklyMeter.Pop.wav" />
+    <EmbeddedResource Include="Merge.wav" LogicalName="WeeklyMeter.Merge.wav" />
+    <EmbeddedResource Include="Split.wav" LogicalName="WeeklyMeter.Split.wav" />
+    <EmbeddedResource Include="Rub.wav" LogicalName="WeeklyMeter.Rub.wav" />
     <EmbeddedResource Include="../notices/*.txt" Link="notices/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

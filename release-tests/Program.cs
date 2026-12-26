@@ -25,6 +25,34 @@ Check(!ReleaseClient.Verify(publicKey, new Version(1, 3, 1), hash, proof), "vers
 Check(!ReleaseClient.Verify(publicKey, version, hash, proof[..63]), "truncated signature");
 Check(!ReleaseClient.Verify("invalid", version, hash, proof), "malformed key");
 var legacy = JsonSerializer.Deserialize<Preferences>("""{"FiveHours":true,"AutoUpdate":false}""")!;
+Check(legacy is { Animations: true, Balloons: true, PopSound: true, MergeSound: true, ResetSound: true }, "legacy motion defaults");
+Check(legacy is { SplitSound: true, RubSound: true, Volume: 70, FiveHours: true, AutoUpdate: false }, "legacy sound defaults");
+var quietSplits = legacy with { Animations = false, SplitSound = false, RubSound = false, Volume = 37 };
+Check(JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(quietSplits)) == quietSplits,
+    "preserve volume and muted split sound when animations are off");
+Check(JsonSerializer.Deserialize<Preferences>("""{"MergeSound":false,"Balloons":false,"Volume":0}""") is
+    { MergeSound: false, SplitSound: true, Volume: 0 }, "mute keeps split preference independent of merge and balloons");
+Check((legacy with { Volume = -8 }).Volume == 0 && (legacy with { Volume = 115 }).Volume == 100,
+    "volume clamped to slider range");
+Check(JsonSerializer.Deserialize<Preferences>("{}") == new Preferences(), "missing keys match fresh install");
+Check(JsonSerializer.Deserialize<Preferences>("""{"ResetSound":false}""") is
+    { Animations: true, Balloons: true, PopSound: true, ResetSound: false }, "existing reset mute independent of pop sound");
+var mutedPops = legacy with { PopSound = false };
+Check(JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(mutedPops)) is
+    { Balloons: true, PopSound: false, ResetSound: true }, "muting pops preserves balloons and reset chime");
+var hiddenPops = mutedPops with { Balloons = false, Animations = false };
+Check(JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(hiddenPops)) == hiddenPops,
+    "preserve muted pop preference when balloons are off");
+Check(JsonSerializer.Deserialize<Preferences>("""{"Balloons":false,"PopSound":false}""") is
+    { Animations: true, MergeSound: true }, "merge sound independent of balloons");
+var mutedMerge = legacy with { Animations = false, MergeSound = false };
+Check(JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(mutedMerge)) == mutedMerge,
+    "preserve muted merge preference while animations are off");
+Check(JsonSerializer.Deserialize<Preferences>("""{"Animations":false}""") is
+    { Animations: false, Balloons: true, ResetSound: true }, "master switch retains balloon preference and sound");
+var motionOff = legacy with { Animations = false, Balloons = false, ResetSound = false, LastReadVersion = "1.4.0" };
+Check(JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(motionOff)) == motionOff,
+    "persist motion and sound alongside existing choices");
 Check(legacy.HasNews(version, true) && !new Preferences().HasNews(version, false), "upgrade vs first install");
 var read = legacy with { LastReadVersion = version.ToString() };
 var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(read))!;
