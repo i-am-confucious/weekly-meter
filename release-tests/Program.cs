@@ -24,6 +24,13 @@ Check(ReleaseClient.Verify(publicKey, version, hash.ToUpperInvariant(), proof), 
 Check(!ReleaseClient.Verify(publicKey, new Version(1, 3, 1), hash, proof), "version bound");
 Check(!ReleaseClient.Verify(publicKey, version, hash, proof[..63]), "truncated signature");
 Check(!ReleaseClient.Verify("invalid", version, hash, proof), "malformed key");
+var legacy = JsonSerializer.Deserialize<Preferences>("""{"FiveHours":true,"AutoUpdate":false}""")!;
+Check(legacy.HasNews(version, true) && !new Preferences().HasNews(version, false), "upgrade vs first install");
+var read = legacy with { LastReadVersion = version.ToString() };
+var restored = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(read))!;
+Check(restored.FiveHours && !restored.AutoUpdate && !restored.HasNews(version, true), "reading notes preserves settings");
+Check(restored.HasNews(new Version(1, 4, 0), true) && !restored.HasNews(new Version(1, 2, 0), true),
+    "new notes only for a later version");
 using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 Check(!ReleaseClient.Verify(Convert.ToBase64String(other.ExportSubjectPublicKeyInfo()), version, hash, proof),
     "wrong publisher");
@@ -32,7 +39,8 @@ async Task Run(string name, string tag = "v1.3.0", bool draft = false, bool prev
     bool sameOrOlder = false, bool valid = false, string? redirect = null, bool loop = false,
     bool duplicate = false, bool missing = false, string? digest = null, long? size = null,
     byte[]? binary = null, byte[]? signature = null, bool exists = false, bool wrongUrl = false,
-    bool cancel = false, bool expectBinary = false)
+    bool cancel = false, bool expectBinary = false, bool noticeOnly = false,
+    bool cancelOnProof = false, bool cancelOnNotice = false)
 {
     string file = Path.Combine(Path.GetTempPath(), $"weekly-meter-{Guid.NewGuid():N}.tmp");
     const string api = "https://api.github.com/repos/i-am-confucious/weekly-meter/releases/latest";
@@ -47,7 +55,7 @@ async Task Run(string name, string tag = "v1.3.0", bool draft = false, bool prev
         digest = "sha256:" + Digest(signature), browser_download_url = url + sig });
     var metadata = JsonSerializer.SerializeToUtf8Bytes(new { tag_name = tag, draft, prerelease = preview, assets });
     using var stop = new CancellationTokenSource();
-    int calls = 0;
+    int calls = 0, notices = 0;
     bool requestedBinary = false, unexpected = false;
     using var client = new HttpClient(new Handler(request =>
     {
@@ -57,9 +65,14 @@ async Task Run(string name, string tag = "v1.3.0", bool draft = false, bool prev
             unexpected = true;
         string? uri = request.RequestUri?.AbsoluteUri;
         if (uri == api) return new(HttpStatusCode.OK) { Content = new ByteArrayContent(metadata) };
-        if (uri == url + sig) return new(HttpStatusCode.OK) { Content = new ByteArrayContent(signature) };
+        if (uri == url + sig)
+        {
+            if (cancelOnProof) stop.Cancel();
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(signature) };
+        }
         if (uri == url + bin || (valid || loop) && uri == redirect)
         {
+            if (notices != 1) unexpected = true;
             requestedBinary = true;
             if (redirect != null && (uri == url + bin || loop))
                 return new(HttpStatusCode.Found) { Headers = { Location = new Uri(redirect) } };
@@ -75,13 +88,25 @@ async Task Run(string name, string tag = "v1.3.0", bool draft = false, bool prev
     {
         if (cancel) stop.Cancel();
         Version? found = null;
-        bool failed = false;
-        try { found = await reader.DownloadAsync(new Version(1, 2, 1, 0), file, stop.Token); }
+        bool failed = false, cancelled = false;
+        void OnAvailable(Version newer)
+        {
+            notices++;
+            if (calls != 2 || requestedBinary || newer != version || reader.VerifiedHash != null)
+                unexpected = true;
+            if (cancelOnNotice) stop.Cancel();
+        }
+        try { found = await reader.DownloadAsync(new Version(1, 2, 1), noticeOnly ? null : file, stop.Token, OnAvailable); }
+        catch (OperationCanceledException) { cancelled = failed = true; }
         catch (Exception e) when (e is InvalidDataException or IOException or HttpRequestException or
-                                      InvalidOperationException or OperationCanceledException) { failed = true; }
-        Check(!unexpected && calls <= 7 && requestedBinary == (valid || expectBinary), name + " requests");
+                                      InvalidOperationException) { failed = true; }
+        Check(cancelled == (cancel || cancelOnProof || cancelOnNotice), name + " cancellation");
+        Check(notices == (valid || expectBinary || cancelOnNotice ? 1 : 0), name + " notification");
+        Check(!unexpected && calls <= 7 && requestedBinary == (valid && !noticeOnly || expectBinary), name + " requests");
         if (sameOrOlder)
-            Check(!failed && found == null && calls == 1 && !File.Exists(file), name);
+            Check(!failed && found == null && reader.VerifiedHash == null && calls == 1 && !File.Exists(file), name);
+        else if (valid && noticeOnly)
+            Check(!failed && found == version && reader.VerifiedHash == null && calls == 2 && !File.Exists(file), name);
         else if (valid)
             Check(!failed && found == version && reader.VerifiedHash == hash &&
                 bytes.SequenceEqual(File.ReadAllBytes(file)), name);
@@ -93,6 +118,13 @@ async Task Run(string name, string tag = "v1.3.0", bool draft = false, bool prev
 }
 
 await Run("direct", valid: true);
+await Run("notice only", valid: true, noticeOnly: true);
+await Run("notice for same version", tag: "v1.2.1", sameOrOlder: true, noticeOnly: true);
+await Run("notice for older version", tag: "v1.2.0", sameOrOlder: true, noticeOnly: true);
+await Run("notice for forged release", signature: new byte[64], noticeOnly: true);
+await Run("cancel during authentication", cancelOnProof: true);
+await Run("cancel before binary", cancelOnNotice: true);
+await Run("cancel notice only", cancelOnNotice: true, noticeOnly: true);
 const string cdn = "https://release-assets.githubusercontent.com/example";
 await Run("GitHub asset redirect", valid: true, redirect: cdn);
 await Run("no update", tag: "v1.2.1", sameOrOlder: true);

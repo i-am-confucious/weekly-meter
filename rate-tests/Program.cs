@@ -152,5 +152,71 @@ Check("expired five-hour retained",stale is { WeeklyPace:not null, FiveHour.Left
 Check("expired cannot mask upcoming deadline",stale.NextRefresh(now)==TimeSpan.FromSeconds(13));
 Check("expired weekly retained",poll.Observe(Limits(60,10,-1),now) is { Weekly.Left:40, WeeklyPace:null, FiveHourPace:not null });
 Check("no retry loop",poll.Observe(Limits(60,10,-1,-1),now).NextRefresh(now)==TimeSpan.FromSeconds(30));
+
+// Condition on the current turn still running. Unsorted completed durations
+// leave 15, 30, ..., 120 seconds after the first 30 seconds of the live turn.
+var turn = new LocalTurn("live", "", "Chat", "model", null, now.AddSeconds(-30), now, null,
+    Reported:now.AddSeconds(-2), Tokens:new RecentTokens(1000,800,100));
+var history = new[] { 135, 60, 75, 150, 45, 105, 90, 120 }
+    .Select((s,i) => new CompletedTurn($"history-{i}", "Chat", "model", TimeSpan.FromSeconds(s))).ToArray();
+CompletedTurn[] extras = [
+    new("short", "Chat", "model", TimeSpan.FromSeconds(15)),
+    new("finished", "Chat", "model", TimeSpan.FromSeconds(30)),
+    new("agent", "Agent", "model", TimeSpan.FromMinutes(9))
+];
+var task = Forecast.ForTask(turn,[..history,..extras],now);
+Check("smart median residual",task is { Samples:8 } && task.Remaining==TimeSpan.FromSeconds(67.5)
+    && task.Low < task.Remaining && task.High > task.Remaining);
+Check("smart partial minute excludes cache",task is { TokensPerMinute:600, FutureTokens:675 });
+Check("smart seven eligible turns insufficient",Forecast.ForTask(turn,[..history[..7],..extras],now)==null);
+Check("smart ten seconds minimum",Forecast.ForTask(turn with { Started=now.AddSeconds(-10) },history,now)!=null);
+Check("smart too new",Forecast.ForTask(turn with { Started=now.AddSeconds(-9) },history,now)==null);
+Check("smart missing tokens",Forecast.ForTask(turn with { Tokens=null },history,now)==null);
+Check("smart cache only",Forecast.ForTask(turn with { Tokens=new RecentTokens(1000,1000,0) },history,now)==null);
+var longer = history.Select(h => h with { Duration=TimeSpan.FromMinutes(3) }).ToArray();
+var longTurn = turn with { Started=now.AddMinutes(-2) };
+Check("smart use last minute only",Forecast.ForTask(longTurn,longer,now) is { TokensPerMinute:300, FutureTokens:300 });
+Check("smart quiet last minute",Forecast.ForTask(longTurn with { Reported=now.AddSeconds(-90),
+    Tokens=new RecentTokens(0,0,0) },longer,now)==null);
+var sameThread = longer.Select(h => h with { ThreadId=turn.Id, Model="other" }).ToArray();
+Check("smart same thread first",Forecast.ForTask(turn,[..history,..sameThread],now)?.Remaining==TimeSpan.FromSeconds(150));
+Check("smart matching model second",Forecast.ForTask(turn,[..history,..sameThread[..7]],now)?.Remaining==TimeSpan.FromSeconds(67.5));
+Check("smart same kind fallback",Forecast.ForTask(turn,[..history[..4],..sameThread[..4]],now)?.Samples==8);
+
+// An 80% balance after two hours gives a 10-point hourly baseline. A 30-point
+// hourly pace for 30 minutes spends 10 extra points, leaving 7h at baseline.
+var usage = new Snapshot(now,80,now.AddHours(3).ToUnixTimeSeconds(),"A",five);
+Pace Recent(Snapshot current, double spent) =>
+    Measure(current with { At=now.AddMinutes(-20), Left=current.Left+spent },current);
+TaskEstimate Job(int minutes, int rate) => new(TimeSpan.FromMinutes(minutes),TimeSpan.FromMinutes(minutes/2.0),
+    TimeSpan.FromMinutes(minutes*2),8,rate);
+var recent = Recent(usage,10);
+var one = Job(30,100);
+var smart = Forecast.ForQuota(usage,recent,[one],now);
+Check("smart baseline resumes beyond reset",smart is { BaselinePerHour:10 } && smart.Remaining==TimeSpan.FromHours(7));
+var weeklyUsage = usage with { Window=LimitWindow.Weekly, Reset=now.AddHours(166).ToUnixTimeSeconds() };
+Check("smart weekly duration",Forecast.ForQuota(weeklyUsage,recent,[one],now)?.Remaining==TimeSpan.FromHours(7));
+var heavy = Job(15,300);
+var light = Job(45,100);
+// Excess shares of 15 and 5 points/h cost 15*0.25 + 5*0.75 = 7.5 points.
+Check("smart independent end times",Forecast.ForQuota(usage,recent,[light,heavy],now)?.Remaining==TimeSpan.FromHours(7.25));
+Check("smart order independent",Forecast.ForQuota(usage,recent,[heavy,light],now)?.Remaining==TimeSpan.FromHours(7.25));
+// Equal unmodelled traffic keeps half the excess running after the 30m job.
+Check("smart preserve unmodelled rate",Forecast.ForQuota(usage,recent,[one],now,100)?.Remaining==TimeSpan.FromMinutes(225));
+var low = usage with { Left=10, Reset=now.AddHours(2).ToUnixTimeSeconds() };
+Check("smart depleted during task",Forecast.ForQuota(low,Recent(low,20),[one],now)?.Remaining==TimeSpan.FromMinutes(10));
+// Baseline 20, pace 60. After 15 minutes 5 points remain at 30 points/h.
+var between = usage with { Left=20, Reset=now.AddHours(1).ToUnixTimeSeconds() };
+var partial = Forecast.ForQuota(between,Recent(between,20),[heavy,light],now);
+Check("smart depleted between tasks",partial!=null &&
+    Math.Abs((partial.Remaining-TimeSpan.FromMinutes(25)).Ticks)<=1);
+Check("smart no active estimates",Forecast.ForQuota(usage,recent,[],now)==null);
+Check("smart no account",Forecast.ForQuota(usage with { Account=null },recent,[one],now)==null);
+Check("smart missing reset",Forecast.ForQuota(usage with { Reset=null },recent,[one],now)==null);
+Check("smart expired reset",Forecast.ForQuota(usage with { Reset=now.ToUnixTimeSeconds() },recent,[one],now)==null);
+Check("smart stale reading",Forecast.ForQuota(usage,recent,[one],now.AddSeconds(66))==null);
+Check("smart no recent drop",Forecast.ForQuota(usage,Measure(usage),[one],now)==null);
+Check("smart equal baseline",Forecast.ForQuota(usage,recent with { EstimatedRate=10 },[one],now)==null);
+Check("smart below baseline",Forecast.ForQuota(usage,Recent(usage,2),[one],now)==null);
 Console.WriteLine($"{count - failures}/{count} passed");
 return failures;

@@ -40,6 +40,36 @@ Assert(mixed.Count == 7 && mixed.Count(t=>t.Kind=="Task") == 2 && mixed.Count(t=
     && mixed.Count(t=>t.Kind=="Chat") == 1, "tasks, automation, reviews, chats and agents, excluding completed turns");
 Assert(Activity.CountActive(path, "C") == mixed.Count, "compact count matches all panel activity");
 Assert(Activity.CountActive(Path.Combine(path,"counts-only"), "A") == 1, "no names, sources, item types or rollout data required");
+Assert(Activity.Read(path,"A",false).SequenceEqual(turns.Select(turn=>turn with {Title="",ParentTitle=null})),
+    "compact sample preserves all timing, token and identity data except names");
+Assert(Activity.Read(path,"C",false).SequenceEqual(mixed.Select(turn=>turn with {Title="",ParentTitle=null})),
+    "compact sample matches the full panel for every activity kind");
+var smart = Path.Combine(path,"smart");
+var sessions = Directory.CreateDirectory(Path.Combine(smart,"sessions"));
+File.WriteAllText(Path.Combine(sessions.FullName,"rollout-live.jsonl"),Start("T")+Token(2,105));
+Assert(Activity.Read(smart,"A",includeNames:false).Single() is
+    {Id:"live",Title:"",ParentTitle:null,Kind:"Agent",TurnId:"T",LastItem:"reasoning",Model:"gpt",Tokens.Fresh:65},
+    "compact sample works without name, path and parent columns");
+Assert(Activity.Read(smart,"B",false).Count==0 && Activity.Read(smart,null,false).Count==0,
+    "compact sample still requires a matching account");
+var past = Activity.Completed(smart,"A");
+Assert(past.SequenceEqual(new CompletedTurn[] {
+    new("chat","Chat","gpt",TimeSpan.FromSeconds(90)),
+    new("agent","Agent","gpt",TimeSpan.FromMilliseconds(350)),
+    new("task","Task","gpt",TimeSpan.FromSeconds(10)),
+    new("review","Review","",TimeSpan.FromSeconds(5)),
+    new("space","Chat","gpt",TimeSpan.FromSeconds(20)),
+    new("legacy","Agent","gpt",TimeSpan.FromSeconds(30)),
+    new("chat","Chat","gpt",TimeSpan.FromSeconds(20)),
+}),"history uses newest valid completed wall durations with millisecond fallback and matching kinds");
+Assert(Activity.Completed(smart,"B").Single().ThreadId=="other","completed account filter");
+Assert(Activity.Completed(smart,null).Count==0 && Activity.Completed(smart," ").Count==0 &&
+    Activity.Completed(smart,"A' or 1=1").Count==0,"history requires a verified account and bound parameters");
+Assert(Activity.Completed(path,"A").Count==0 && Activity.Completed(path+"-missing","A").Count==0,
+    "missing duration schema and absent history are optional");
+var bulk = Activity.Completed(smart,"D");
+Assert(bulk.Count==3000 && bulk[0].Duration.TotalSeconds==1 && bulk[^1].Duration.TotalSeconds==3000,
+    "history capped at newest 3000 matching turns");
 try { Activity.CountActive(path + "-missing", "A"); throw new Exception("Missing activity data should be unavailable"); }
 catch (FileNotFoundException) {}
 try { Activity.Read(path + "-missing", "A"); throw new Exception("Should have failed"); }

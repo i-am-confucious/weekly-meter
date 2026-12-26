@@ -6,5 +6,8 @@
     <OutputType>Exe</OutputType>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../WeeklyMeter/ReleaseClient.cs" Link="ReleaseClient.cs"/></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../WeeklyMeter/ReleaseClient.cs" Link="ReleaseClient.cs"/>
+    <Compile Include="../WeeklyMeter/Preferences.cs" Link="Preferences.cs"/>
+  </ItemGroup>
 </Project>

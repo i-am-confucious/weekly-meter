@@ -12,6 +12,8 @@ internal sealed record LocalTurn(string Id, string Title, string Kind, string Mo
     string? ParentTitle, DateTimeOffset Started, DateTimeOffset Updated, string? LastItem,
     DateTimeOffset? Reported = null, string? TurnId = null, RecentTokens? Tokens = null);
 
+internal sealed record CompletedTurn(string ThreadId, string Kind, string Model, TimeSpan Duration);
+
 internal sealed record RecentTokens(long Input, long Cached, long Output)
 {
     public long Fresh => Input - Cached + Output;
@@ -35,28 +37,73 @@ internal static class Activity
                           AND newer.rollout_ordinal>t.rollout_ordinal)
         """;
 
-    private const string PanelQuery = $"""
-        {Summary}, s.thread_source, s.agent_nickname, t.thread_id, s.name, s.agent_path, s.model,
-            (SELECT p.name FROM state.thread_spawn_edges e JOIN state.threads p ON p.id=e.parent_thread_id
-             WHERE e.child_thread_id=t.thread_id AND p.creator_account_id=?1
-             LIMIT 1),
-            t.started_at,
+    // Match string.IsNullOrWhiteSpace for legacy agents without returning
+    // nickname text to the compact meter or the historical estimator.
+    private const string HasNickname = """
+        length(trim(s.agent_nickname, char(9,10,11,12,13,32,133,160,5760,
+            8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288))) > 0
+        """;
+
+    private const string TurnDetails = $"""
+        t.started_at,
             (SELECT i.item_type FROM thread_items i WHERE i.thread_id=t.thread_id AND i.turn_id=t.turn_id
              ORDER BY i.rollout_ordinal DESC LIMIT 1), s.rollout_path, t.turn_id
         {CurrentTurns}
         ORDER BY updated_ms DESC, t.thread_id
         """;
 
-    // The collapsed widget only needs the latest activity time of each turn.
+    private const string PanelQuery = $"""
+        {Summary}, s.thread_source, s.agent_nickname, t.thread_id, s.name, s.agent_path, s.model,
+            (SELECT p.name FROM state.thread_spawn_edges e JOIN state.threads p ON p.id=e.parent_thread_id
+             WHERE e.child_thread_id=t.thread_id AND p.creator_account_id=?1
+             LIMIT 1),
+        {TurnDetails}
+        """;
+
+    private const string SmartQuery = $"""
+        {Summary}, s.thread_source, {HasNickname}, t.thread_id, NULL, NULL, s.model, NULL,
+        {TurnDetails}
+        """;
+
+    // The fast count skips token sampling between Smart refreshes.
     private const string CountQuery = $"""
         {Summary}
         {CurrentTurns}
         """;
 
+    // Use wall time, including tool waits, just as the live elapsed clock does.
+    // Unix seconds can coincide for a short turn. Use the measured duration
+    // in that case, or when only one endpoint was saved. Return no names.
+    private const string CompletedQuery = $"""
+        WITH history AS (
+            SELECT t.thread_id, t.rollout_ordinal, s.thread_source, s.model,
+                {HasNickname} AS named,
+                coalesce(t.completed_at * 1000, t.started_at * 1000 + t.duration_ms) AS finished,
+                CASE WHEN t.completed_at > t.started_at THEN (t.completed_at - t.started_at) * 1000
+                     WHEN typeof(t.duration_ms) = 'integer' THEN t.duration_ms END AS elapsed
+            FROM thread_turns t JOIN state.threads s ON s.id=t.thread_id
+            WHERE s.creator_account_id=?1 AND t.status='completed' AND length(trim(t.thread_id))>0
+              AND (t.started_at IS NULL OR (typeof(t.started_at)='integer' AND t.started_at>0))
+              AND (t.completed_at IS NULL OR (typeof(t.completed_at)='integer' AND t.completed_at>0))
+              AND (t.started_at IS NULL OR t.completed_at IS NULL OR t.completed_at>=t.started_at)
+        )
+        SELECT thread_id, thread_source, named, model, elapsed FROM history
+        WHERE elapsed>0 AND elapsed<finished AND finished<(CAST(strftime('%s','now') AS INTEGER)+1)*1000
+        ORDER BY finished DESC, rollout_ordinal DESC, thread_id
+        LIMIT 3000
+        """;
+
     private static string? Text(nint row, int col) => Marshal.PtrToStringUTF8(sqlite3_column_text(row, col));
 
-    private static void ReadCurrent(string home, string? accountId, string sql,
-        Action<nint, DateTimeOffset> onTurn)
+    private static string Kind(string? source, bool named) => source switch
+    {
+        "guardian_review" => "Review",
+        "subagent" => "Agent",
+        "agent_created_thread" or "automation" => "Task",
+        _ => named ? "Agent" : "Chat"
+    };
+
+    private static void ReadAccount(string home, string? accountId, string sql, Action<nint> onRow)
     {
         // A shared Windows profile can hold local sessions for multiple accounts.
         if (string.IsNullOrWhiteSpace(accountId)) return;
@@ -65,7 +112,6 @@ internal static class Activity
         if (!File.Exists(history) || !File.Exists(state))
             throw new FileNotFoundException("Local Codex activity databases are unavailable.");
 
-        var cutoff = DateTimeOffset.UtcNow.AddMinutes(-10);
         const int readOnly = 1, uri = 0x40;
         int rc = sqlite3_open_v2(history, out var db, readOnly | uri, 0);
         try
@@ -73,13 +119,39 @@ internal static class Activity
             Check(rc);
             Check(sqlite3_busy_timeout(db, 200));
             Run(db, "ATTACH DATABASE ?1 AS state", new Uri(state).AbsoluteUri + "?mode=ro", null);
-            Run(db, sql, accountId, row =>
-            {
-                var updated = DateTimeOffset.FromUnixTimeMilliseconds(sqlite3_column_int64(row, 0));
-                if (updated >= cutoff) onTurn(row, updated);
-            });
+            Run(db, sql, accountId, onRow);
         }
         finally { if (db != 0) sqlite3_close_v2(db); }
+    }
+
+    internal static IReadOnlyList<CompletedTurn> Completed(string home, string? accountId)
+    {
+        var result = new List<CompletedTurn>();
+        try
+        {
+            ReadAccount(home, accountId, CompletedQuery, row =>
+            {
+                var kind = Kind(Text(row, 1), sqlite3_column_int64(row, 2) != 0);
+                result.Add(new CompletedTurn(Text(row, 0)!, kind, Text(row, 3) ?? "",
+                    TimeSpan.FromMilliseconds(sqlite3_column_int64(row, 4))));
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return []; // History may be missing, locked, or on an older schema.
+        }
+        return result;
+    }
+
+    private static void ReadCurrent(string home, string? accountId, string sql,
+        Action<nint, DateTimeOffset> onTurn)
+    {
+        var cutoff = DateTimeOffset.UtcNow.AddMinutes(-10);
+        ReadAccount(home, accountId, sql, row =>
+        {
+            var updated = DateTimeOffset.FromUnixTimeMilliseconds(sqlite3_column_int64(row, 0));
+            if (updated >= cutoff) onTurn(row, updated);
+        });
     }
 
     internal static int CountActive(string home, string? accountId)
@@ -89,28 +161,26 @@ internal static class Activity
         return count;
     }
 
-    internal static IReadOnlyList<LocalTurn> Read(string home, string? accountId)
+    internal static IReadOnlyList<LocalTurn> Read(string home, string? accountId, bool includeNames = true)
     {
         var result = new List<LocalTurn>();
         var files = new List<string?>();
-        ReadCurrent(home, accountId, PanelQuery, (row, updated) =>
+        ReadCurrent(home, accountId, includeNames ? PanelQuery : SmartQuery, (row, updated) =>
         {
-            var nickname = Clean(Text(row, 2));
-            string kind = Text(row, 1) switch
-            {
-                "guardian_review" => "Review",
-                "subagent" => "Agent",
-                "agent_created_thread" or "automation" => "Task",
-                _ => nickname is null ? "Chat" : "Agent"
-            };
+            var nickname = includeNames ? Clean(Text(row, 2)) : null;
+            var kind = Kind(Text(row, 1), includeNames ? nickname != null : sqlite3_column_int64(row, 2) != 0);
             var id = Text(row, 3)!;
-            var path = Text(row, 5)?.TrimEnd('/').Split('/')[^1];
-            var label = string.Equals(path, "root", StringComparison.OrdinalIgnoreCase)
-                ? null : Clean(path?.Replace('_', ' ').Replace('-', ' '));
-            var title = Clean(Text(row, 4)) ?? label ?? nickname ?? $"{kind} {id[Math.Max(0, id.Length-6)..]}";
+            string title = "";
+            if (includeNames)
+            {
+                var path = Text(row, 5)?.TrimEnd('/').Split('/')[^1];
+                var label = string.Equals(path, "root", StringComparison.OrdinalIgnoreCase)
+                    ? null : Clean(path?.Replace('_', ' ').Replace('-', ' '));
+                title = Clean(Text(row, 4)) ?? label ?? nickname ?? $"{kind} {id[Math.Max(0, id.Length-6)..]}";
+            }
             var start = sqlite3_column_int64(row, 8);
             files.Add(Text(row, 10));
-            result.Add(new LocalTurn(id, title, kind, Text(row, 6) ?? "", Clean(Text(row, 7)),
+            result.Add(new LocalTurn(id, title, kind, Text(row, 6) ?? "", includeNames ? Clean(Text(row, 7)) : null,
                 start > 0 ? DateTimeOffset.FromUnixTimeSeconds(start) : updated, updated, Text(row, 9), TurnId: Text(row, 11)));
         });
         var now = DateTimeOffset.UtcNow;
@@ -119,7 +189,7 @@ internal static class Activity
         return result;
     }
 
-    // Read only a bounded tail while the panel is open. Never retain session
+    // Read only a bounded tail when sampling tokens. Never retain session
     // content or assume a partial minute is representative of a full minute.
     internal static LocalTurn WithUsage(string home, string? path, LocalTurn turn, DateTimeOffset now)
     {

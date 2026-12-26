@@ -3,8 +3,12 @@ using System.Text.Json;
 
 namespace WeeklyMeter;
 
-internal sealed record Preferences(bool FiveHours = false, bool AutoUpdate = true)
+internal sealed record Preferences(bool FiveHours = false, bool AutoUpdate = true, string? LastReadVersion = null)
 {
+    // Earlier versions had no read marker. A fresh installation has no previous profile.
+    internal bool HasNews(Version installed, bool returning) =>
+        Version.TryParse(LastReadVersion, out var read) ? read < installed : returning;
+
     internal static readonly string DirectoryPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WeeklyMeter");
     private static readonly string FileName = Path.Combine(DirectoryPath, "settings.json");

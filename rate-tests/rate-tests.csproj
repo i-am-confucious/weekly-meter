@@ -10,5 +10,7 @@
     <Compile Include="../WeeklyMeter/Usage.cs" Link="Usage.cs"/>
     <Compile Include="../WeeklyMeter/RecentUsage.cs" Link="RecentUsage.cs"/>
     <Compile Include="../WeeklyMeter/Limits.cs" Link="Limits.cs"/>
+    <Compile Include="../WeeklyMeter/Activity.cs" Link="Activity.cs"/>
+    <Compile Include="../WeeklyMeter/Forecast.cs" Link="Forecast.cs"/>
   </ItemGroup>
 </Project>

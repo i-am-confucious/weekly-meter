@@ -22,7 +22,7 @@ public partial class App : Application
             Shutdown();
             return;
         }
-        var meter = new Meter();
+        var meter = new Meter { Upgraded = ready != null };
         MainWindow = meter;
         listener = ThreadPool.RegisterWaitForSingleObject(show,
             (_, _) => Dispatcher.InvokeAsync(meter.Reveal), null, -1, false);

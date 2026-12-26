@@ -39,7 +39,8 @@ internal sealed class ReleaseClient(string publicKey)
         catch (Exception ex) when (ex is FormatException or CryptographicException or ArgumentException) { return false; }
     }
 
-    public async Task<Version?> DownloadAsync(Version installed, string destination, CancellationToken token)
+    public async Task<Version?> DownloadAsync(Version installed, string? destination, CancellationToken token,
+        Action<Version>? available = null)
     {
         VerifiedHash = null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -78,6 +79,12 @@ internal sealed class ReleaseClient(string publicKey)
         if (Convert.ToHexStringLower(SHA256.HashData(signature)) != sig.Hash ||
             !Verify(publicKey, version, exe.Hash, signature))
             throw new InvalidDataException("Update signature failed verification.");
+
+        // A notice authenticates the release. Only a verified download sets VerifiedHash.
+        token.ThrowIfCancellationRequested();
+        available?.Invoke(version);
+        token.ThrowIfCancellationRequested();
+        if (destination == null) return version;
 
         using var response = await GetAsync(exe.Url, token);
         if (response.Content.Headers.ContentLength is long length && length != exe.Size)

@@ -47,10 +47,12 @@ public partial class Meter : Window
             new(new Point(-9, target.Height - 3), PopupPrimaryAxis.Horizontal),
             new(new Point(-9, -size.Height + 3), PopupPrimaryAxis.Horizontal)
         ];
+        NewsPopup.CustomPopupPlacementCallback = Flyout.CustomPopupPlacementCallback;
         Loaded += (_, _) =>
         {
             preferences = Preferences.Load();
             AutoUpdate.IsChecked = preferences.AutoUpdate;
+            InitializeNews();
             selected = preferences.FiveHours ? LimitWindow.FiveHour : LimitWindow.Weekly;
             UpdateWindows();
             Desktop.Place(this, true);
@@ -78,7 +80,7 @@ public partial class Meter : Window
     private void PowerChanged(object sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.Resume)
-            Dispatcher.InvokeAsync(() => { ShowSkydive(SkydiveStatus.Unknown); CheckSkydive(); Paint(); client.Refresh(); });
+            Dispatcher.InvokeAsync(() => { ClearWork(); ShowSkydive(SkydiveStatus.Unknown); CheckSkydive(); Paint(); client.Refresh(); });
     }
     private void DisplayChanged(object? sender, EventArgs e) =>
         Dispatcher.InvokeAsync(() => Desktop.Place(this, true));
@@ -128,6 +130,8 @@ public partial class Meter : Window
     private void PanelOpened(object? sender, EventArgs e)
     {
         Launch.IsChecked = Desktop.AutoStart;
+        hoverTime = false;
+        ToolTipService.SetIsEnabled(TimeSlot, false);
         ToolTipService.SetIsEnabled(Chip, false);
         Paint();
         CheckSkydive();
@@ -138,6 +142,7 @@ public partial class Meter : Window
     {
         closedAt = Environment.TickCount64;
         ToolTipService.SetIsEnabled(Chip, true);
+        ToolTipService.SetIsEnabled(TimeSlot, true);
         Rows.Children.Clear();
         TaskSummary.Visibility = Visibility.Collapsed;
         TokenTotal.Text = "";
@@ -248,6 +253,12 @@ public partial class Meter : Window
             last = next;
             pace = rate;
         }
+        if (oldAccount != last?.Account)
+        {
+            ClearWork();
+            durations = [];
+            refreshHistoryAt = default;
+        }
         problem = issue;
         Paint();
         if (IsLoaded)
@@ -325,7 +336,8 @@ public partial class Meter : Window
         ResetText.Visibility = valid == null ? Visibility.Collapsed : Visibility.Visible;
         string detail;
         Estimate.Foreground = (Brush)FindResource("Strong");
-        Clock.Visibility = Visibility.Collapsed;
+        Brain.Visibility = Clock.Visibility = Visibility.Collapsed;
+        string? timeTip = null;
         if (valid == null)
         {
             Estimate.Text = problem == null || expired ? "Checking" : problem == "Sign in to Codex" ? "Sign in" : "Unavailable";
@@ -351,12 +363,16 @@ public partial class Meter : Window
         }
         else if (pace?.Remaining is TimeSpan remaining)
         {
-            string duration = Pace.Duration(remaining);
-            bool resetFirst = valid.ResetsAt is DateTimeOffset due && due <= valid.At + remaining;
-            Estimate.Text = "≈" + duration;
+            var smart = SmartTime(valid, pace, now);
+            var projected = smart?.Remaining ?? remaining;
+            string duration = Pace.Duration(projected);
+            bool resetFirst = valid.ResetsAt is DateTimeOffset due && due <= valid.At + projected;
+            Estimate.Text = "≈" + (hoverTime ? Pace.Duration(remaining) : duration);
+            timeTip = TimeExplanation(remaining, smart, valid, pace);
             if (pace.Early) Estimate.Foreground = ColorBrush("#F2C881");
-            Clock.Visibility = Visibility.Visible;
-            UntilEmpty.Text = resetFirst ? $"≈{duration} of usage" : $"≈{duration} until empty";
+            if (smart != null && !hoverTime) Brain.Visibility = Visibility.Visible;
+            else Clock.Visibility = Visibility.Visible;
+            UntilEmpty.Text = smart != null ? $"Smart ≈{duration}" : $"Continuous ≈{duration}";
             string hourly = pace.PerHour < .01 ? "<0.01%/h" : $"{pace.PerHour:0.##}%/h";
             string basis = pace.Source switch
             {
@@ -379,6 +395,7 @@ public partial class Meter : Window
             detail = RateText.Text;
         }
         string checkedAt = valid == null ? "" : $"\nChecked {valid.At.ToLocalTime():T}";
+        if (!Equals(TimeSlot.ToolTip, timeTip)) TimeSlot.ToolTip = UntilEmpty.ToolTip = timeTip;
         usageTip = $"Codex {WindowName}   ·   {PanelLeft.Text}\n{detail}" + (valid != null ? $"\n{reset}" : "");
         UpdateTip();
         RefreshButton.ToolTip = "Refresh usage" + checkedAt;
@@ -465,6 +482,7 @@ public partial class Meter : Window
         string? account = last?.Account;
         if (string.IsNullOrWhiteSpace(account))
         {
+            ClearWork();
             ShowCodexCount(null);
             if (Flyout.IsOpen) ShowTurns([], last != null ? "Chat activity hidden until Codex identifies the account."
                 : problem == null ? "Checking activity…" : "Waiting for an account reading.");
@@ -476,19 +494,39 @@ public partial class Meter : Window
         {
             if (!detailed)
             {
-                // The compact meter only needs a count. Skip titles and session files.
                 int count = await Task.Run(() => Activity.CountActive(CodexClient.Home, account));
-                if (!exit.IsCancellationRequested && last?.Account == account) ShowCodexCount(count);
-                return;
+                if (exit.IsCancellationRequested || last?.Account != account) return;
+                bool changed = count != codexCount;
+                ShowCodexCount(count);
+                if (count == 0)
+                {
+                    if (changed || predictions.Count > 0) SetWork([], durations, DateTimeOffset.UtcNow);
+                    return;
+                }
+                if (!changed && DateTimeOffset.UtcNow - sampledAt < TimeSpan.FromSeconds(15)) return;
             }
-            var turns = await Task.Run(() => Activity.Read(CodexClient.Home, account));
+            bool loadHistory = DateTimeOffset.UtcNow >= refreshHistoryAt;
+            var (turns, history) = await Task.Run(() =>
+            {
+                var active = Activity.Read(CodexClient.Home, account, includeNames: detailed);
+                var past = loadHistory && active.Count > 0 ? Activity.Completed(CodexClient.Home, account) : null;
+                return (active, past);
+            });
             if (exit.IsCancellationRequested || last?.Account != account) return;
-            if (Flyout.IsOpen) ShowTurns(turns);
+            if (history != null)
+            {
+                durations = history;
+                refreshHistoryAt = DateTimeOffset.UtcNow.AddMinutes(history.Count == 0 ? 1 : 5);
+            }
+            SetWork(turns, durations, DateTimeOffset.UtcNow);
+            if (detailed && Flyout.IsOpen) ShowTurns(turns);
             else ShowCodexCount(turns.Count);
         }
         catch
         {
             if (exit.IsCancellationRequested || last?.Account != account) return;
+            ClearWork();
+            Paint();
             ShowCodexCount(null);
             if (Flyout.IsOpen) ShowTurns([], "Local activity is unavailable. Retrying…");
         }
@@ -571,6 +609,10 @@ public partial class Meter : Window
                 + $"\nStarted {turn.Started.ToLocalTime():g}\nLast activity {turn.Updated.ToLocalTime():T}"
                 + (turn.Reported is DateTimeOffset at ? $"\nLast token report {at.ToLocalTime():T}" : "\nNo recent token report found.");
             var drain = TaskUsage(turn.Tokens, total, out var explanation);
+            var estimate = predictions.GetValueOrDefault((turn.Id, turn.TurnId));
+            if (estimate != null) explanation += "\n\n" + TaskExplanation(estimate);
+            else if (turn.Tokens?.Fresh > 0) explanation += (now - turn.Started).TotalSeconds < 10
+                ? "\nTiming starts after 10 seconds." : "\nToo few similar turns to predict a finish.";
             hint += "\n\n" + explanation;
             var line = new Grid { Margin = new Thickness(0, 9, 0, 2), ToolTip = hint, Background = Brushes.Transparent };
             System.Windows.Automation.AutomationProperties.SetName(line, $"{turn.Title}, {time}. {explanation}");
@@ -597,6 +639,18 @@ public partial class Meter : Window
             line.Children.Add(bullet);
             line.Children.Add(info);
             line.Children.Add(label);
+            if (estimate != null)
+            {
+                line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var forecast = new TextBlock { Text = TaskLine(estimate), FontSize = 11.5,
+                    Foreground = (Brush)FindResource("Secondary"), Margin = new Thickness(0, 2, 0, 0),
+                    TextTrimming = TextTrimming.CharacterEllipsis };
+                Grid.SetColumn(forecast, 1);
+                Grid.SetColumnSpan(forecast, 2);
+                Grid.SetRow(forecast, 1);
+                line.Children.Add(forecast);
+            }
             Rows.Children.Add(line);
         }
         if (previous > 0) ActivityScroll.ScrollToVerticalOffset(previous);

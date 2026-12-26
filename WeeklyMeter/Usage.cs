@@ -67,7 +67,7 @@ internal sealed class PaceHistory
     private readonly List<(DateTimeOffset At, double Left)> samples = new();
     private Snapshot? last;
 
-    private static double? WindowRate(Snapshot now)
+    internal static double? WindowRate(Snapshot now)
     {
         if (now.Left >= 100 || now.ResetsAt is not DateTimeOffset end || end <= now.At) return null;
         var elapsed = TimeSpan.FromMinutes((int)now.Window) - (end - now.At);
