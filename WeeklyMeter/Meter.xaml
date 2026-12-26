@@ -60,6 +60,12 @@
     </Viewbox>
    </Grid>
   </Border>
+  <Border x:Name="AgentBadge" Visibility="Collapsed" IsHitTestVisible="False" HorizontalAlignment="Right"
+          VerticalAlignment="Top" Margin="0,1,2,0" CornerRadius="9" MinWidth="18" Height="18" Padding="4,0"
+          BorderThickness="1" BorderBrush="#171B21" Background="#D93046">
+   <TextBlock x:Name="AgentNumber" Foreground="White" FontWeight="Bold" FontSize="11"
+              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+  </Border>
   <Popup x:Name="Flyout" PlacementTarget="{Binding ElementName=Chip}" Placement="Custom" StaysOpen="False"
          AllowsTransparency="True" Opened="PanelOpened" Closed="PanelClosed">
    <Grid x:Name="PanelRoot" Width="344" TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
@@ -167,7 +173,13 @@
        </Border>
       </Grid>
       <TextBlock x:Name="ActivityMessage" Foreground="{StaticResource Mild}" Margin="0,11,0,4" Text="Checking activity…" TextWrapping="Wrap"/>
-      <ScrollViewer x:Name="ActivityScroll" MaxHeight="200" Margin="0,4,0,0" HorizontalScrollBarVisibility="Disabled"
+      <DockPanel x:Name="TaskSummary" Margin="0,13,0,0" Visibility="Collapsed" Background="Transparent"
+                 ToolTip="Each bar shows a share of the new tokens reported by open tasks on this PC in the past minute. Cached input is excluded. Quota costs vary by model and token type.">
+       <TextBlock x:Name="TokenTotal" DockPanel.Dock="Right" Foreground="{StaticResource Secondary}" FontSize="11.5"
+                  FontWeight="SemiBold" HorizontalAlignment="Right"/>
+       <TextBlock Text="New tokens · last 60s" Foreground="{StaticResource Secondary}" FontSize="11.5" FontWeight="SemiBold"/>
+      </DockPanel>
+      <ScrollViewer x:Name="ActivityScroll" MaxHeight="200" Margin="0,1,0,0" HorizontalScrollBarVisibility="Disabled"
                     VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
        <StackPanel x:Name="Rows"/>
       </ScrollViewer>

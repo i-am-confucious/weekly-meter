@@ -29,6 +29,7 @@ public partial class Meter : Window
     private bool checkingSky;
     private SkydiveStatus? sky;
     private int? codexCount;
+    private int? agentCount;
     private long skyReadAt;
     private string usageTip = "";
     private long closedAt = -1000;
@@ -139,6 +140,8 @@ public partial class Meter : Window
         ToolTipService.SetIsEnabled(Chip, true);
         Rows.Children.Clear();
         codexCount = null;
+        TaskSummary.Visibility = Visibility.Collapsed;
+        TokenTotal.Text = "";
         Count.Text = "–";
         ActivityMessage.Text = "Checking activity…";
         ActivityMessage.Visibility = Visibility.Visible;
@@ -185,7 +188,7 @@ public partial class Meter : Window
             if (problem == null) { problem = "Waiting for a fresh reading"; Paint(); }
         }
         if (Flyout.IsOpen || Environment.TickCount64 - skyReadAt >= 3500) CheckSkydive();
-        if (Flyout.IsOpen) UpdateActivity();
+        UpdateActivity();
     }
 
     private void ChooseWindow(object sender, RoutedEventArgs e)
@@ -255,10 +258,11 @@ public partial class Meter : Window
             else if (issue is "Sign in to Codex" or "No limit reported" or "Updating after reset") resets.Pause();
             TryCelebrate();
         }
-        if (Flyout.IsOpen && oldAccount != last?.Account)
+        if (oldAccount != last?.Account)
         {
-            Rows.Children.Clear();
-            UpdateActivity();
+            ShowAgentCount(null);
+            if (Flyout.IsOpen) ShowTurns([], "Checking activity…");
+            if (IsLoaded) UpdateActivity();
         }
     }
 
@@ -388,7 +392,8 @@ public partial class Meter : Window
     {
         string activity = sky == null ? "" : sky.Running == true
             ? $"\nSkydive   ·   {sky.Caption}   ·   {sky.Status}" : $"\nSkydive   ·   {sky.Status}";
-        Chip.ToolTip = usageTip + activity + "\n\nClick for activity   ·   Drag to move";
+        string agents = agentCount is int count ? $"\n{count} active agent{(count == 1 ? "" : "s")} on this PC" : "";
+        Chip.ToolTip = usageTip + agents + activity + "\n\nClick for activity   ·   Drag to move";
     }
 
     // Read the OS signal independently of account/network and chat-list errors.
@@ -440,40 +445,116 @@ public partial class Meter : Window
     private void UpdateCount() => Count.Text = codexCount is int n && sky?.Running is bool running
         ? (n + (running ? 1 : 0)).ToString() : "–";
 
+    internal void ShowAgentCount(int? count)
+    {
+        if (count == agentCount) return;
+        agentCount = count;
+        AgentNumber.Text = count > 0 ? count.ToString() : "";
+        AgentBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        System.Windows.Automation.AutomationProperties.SetName(AgentBadge,
+            count == null ? "" : $"{count} active agent{(count == 1 ? "" : "s")}");
+        UpdateTip();
+    }
+
     private async void UpdateActivity()
     {
-        if (scanning || !Flyout.IsOpen) return;
+        if (scanning || exit.IsCancellationRequested) return;
         string? account = last?.Account;
-        if (last == null)
-        {
-            ShowTurns([], problem == null ? "Checking activity…" : "Waiting for an account reading.");
-            return;
-        }
         if (string.IsNullOrWhiteSpace(account))
         {
-            ShowTurns([], "Chat activity hidden until Codex identifies the account.");
+            ShowAgentCount(null);
+            if (Flyout.IsOpen) ShowTurns([], last != null ? "Chat activity hidden until Codex identifies the account."
+                : problem == null ? "Checking activity…" : "Waiting for an account reading.");
             return;
         }
         scanning = true;
+        bool detailed = Flyout.IsOpen;
         try
         {
+            if (!detailed)
+            {
+                // The compact meter only needs a count. Skip titles and session files.
+                int count = await Task.Run(() => Activity.CountAgents(CodexClient.Home, account));
+                if (!exit.IsCancellationRequested && last?.Account == account) ShowAgentCount(count);
+                return;
+            }
             var turns = await Task.Run(() => Activity.Read(CodexClient.Home, account));
-            if (Flyout.IsOpen && last?.Account == account) ShowTurns(turns);
+            if (exit.IsCancellationRequested || last?.Account != account) return;
+            if (Flyout.IsOpen) ShowTurns(turns);
+            else ShowAgentCount(turns.Count(t => t.Kind == "Agent"));
         }
         catch
         {
-            if (Flyout.IsOpen && last?.Account == account) ShowTurns([], "Local activity is unavailable. Retrying…");
+            if (exit.IsCancellationRequested || last?.Account != account) return;
+            ShowAgentCount(null);
+            if (Flyout.IsOpen) ShowTurns([], "Local activity is unavailable. Retrying…");
         }
-        finally { scanning = false; }
+        finally
+        {
+            scanning = false;
+            if (last?.Account != account || (!detailed && Flyout.IsOpen)) UpdateActivity();
+        }
+    }
+
+    private static string CountText(decimal count) => count switch
+    {
+        >= 999_950 => $"{count / 1_000_000:0.#}M",
+        >= 1_000 => $"{count / 1_000:0.#}k",
+        _ => $"{count:0}"
+    };
+
+    // Each bar compares new tokens reported by the visible tasks only.
+    // Account-wide percent changes cannot be assigned to a single thread.
+    private FrameworkElement TaskUsage(RecentTokens? tokens, decimal total, out string explanation)
+    {
+        var stats = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Right };
+        var mild = (Brush)FindResource("Mild");
+        if (tokens == null)
+        {
+            explanation = "No reliable token count for the last 60s.";
+            stats.Children.Add(new TextBlock { Text = "—", Foreground = mild, FontSize = 11.5 });
+            return stats;
+        }
+        decimal share = total > 0 ? tokens.Fresh / total : 0;
+        string percent = share switch
+        {
+            > 0 and < .01m => "<1%",
+            > .99m and < 1 => ">99%",
+            _ => $"{share * 100:0}%"
+        };
+        explanation = $"Last 60s · {tokens.Fresh:N0} new tokens" +
+            (total > 0 ? $" · {percent} of tracked task tokens" : "") +
+            $"\n{tokens.Input - tokens.Cached:N0} new input + {tokens.Output:N0} output" +
+            $"\n{tokens.Cached:N0} cached input excluded. Quota costs vary by model and token type.";
+        var count = new TextBlock { Text = CountText(tokens.Fresh), Foreground = (Brush)FindResource("Secondary"),
+            FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+        var track = new Border { Width = 38, Height = 4, CornerRadius = new CornerRadius(2),
+            Background = ColorBrush("#39434C"), Margin = new Thickness(6, 1, 0, 0) };
+        track.Child = new Border { Width = share > 0 ? Math.Max(2, (double)share * track.Width) : 0,
+            CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left,
+            Background = (Brush)FindResource("Accent") };
+        stats.Children.Add(count);
+        stats.Children.Add(track);
+        stats.Children.Add(new TextBlock { Text = total > 0 ? percent : "—", FontSize = 11.5,
+            TextAlignment = TextAlignment.Right, Width = 35, FontWeight = FontWeights.SemiBold,
+            Foreground = (Brush)FindResource(share > 0 ? "Accent" : "Mild") });
+        return stats;
     }
 
     internal void ShowTurns(IReadOnlyList<LocalTurn> turns, string? failure = null)
     {
         ActivityMessage.Text = failure ?? "No active Codex chats or agents detected.";
         codexCount = failure == null ? turns.Count : null;
+        ShowAgentCount(failure == null ? turns.Count(t => t.Kind == "Agent") : null);
         UpdateCount();
         ActivityMessage.Visibility = turns.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ActivityScroll.Visibility = turns.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        TaskSummary.Visibility = ActivityScroll.Visibility;
+        int tracked = turns.Count(t => t.Tokens != null);
+        decimal total = turns.Sum(t => (decimal)(t.Tokens?.Fresh ?? 0));
+        TokenTotal.Text = tracked == 0 ? "No reports" : tracked == turns.Count
+            ? $"{CountText(total)} total" : $"{CountText(total)} · {tracked}/{turns.Count} tasks";
         var now = DateTimeOffset.UtcNow;
         var previous = ActivityScroll.VerticalOffset;
         Rows.Children.Clear();
@@ -488,7 +569,10 @@ public partial class Meter : Window
             string hint = turn.Title + (string.IsNullOrWhiteSpace(turn.ParentTitle) ? "" : $"\nFrom {turn.ParentTitle}")
                 + $"\nStarted {turn.Started.ToLocalTime():g}\nLast activity {turn.Updated.ToLocalTime():T}"
                 + (turn.Reported is DateTimeOffset at ? $"\nLast token report {at.ToLocalTime():T}" : "\nNo recent token report found.");
+            var drain = TaskUsage(turn.Tokens, total, out var explanation);
+            hint += "\n\n" + explanation;
             var line = new Grid { Margin = new Thickness(0, 9, 0, 2), ToolTip = hint, Background = Brushes.Transparent };
+            System.Windows.Automation.AutomationProperties.SetName(line, $"{turn.Title}, {time}. {explanation}");
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(17) });
             line.ColumnDefinitions.Add(new ColumnDefinition());
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -503,8 +587,10 @@ public partial class Meter : Window
                 TextTrimming = TextTrimming.CharacterEllipsis });
             info.Children.Add(new TextBlock { Text = meta, FontSize = 12, Foreground = (Brush)FindResource("Mild"),
                 Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
-            var label = new TextBlock { Text = time, FontSize = 11.5, Foreground = (Brush)FindResource("Mild"),
-                Margin = new Thickness(8, 1, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+            var label = new StackPanel { Margin = new Thickness(7, 1, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+            label.Children.Add(new TextBlock { Text = time, FontSize = 11.5, Foreground = (Brush)FindResource("Mild"),
+                HorizontalAlignment = HorizontalAlignment.Right });
+            label.Children.Add(drain);
             Grid.SetColumn(info, 1);
             Grid.SetColumn(label, 2);
             line.Children.Add(bullet);
