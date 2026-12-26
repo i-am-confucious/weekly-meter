@@ -29,15 +29,18 @@ Assert(Activity.Read(path, "B").Single() is {Id:"d",Tokens:null,Reported:null}, 
 Assert(Activity.Read(path, null).Count == 0, "unverified account");
 Assert(Activity.Read(path, " ").Count == 0, "blank account");
 Assert(Activity.Read(path, "A' or 1=1").Count == 0, "SQL parameter binding");
-Assert(Activity.CountAgents(path, "A") == 1, "recent item counts, archived, stale and superseded agents excluded");
-Assert(Activity.CountAgents(path, "B") == 0, "ordinary chats excluded");
-Assert(Activity.CountAgents(path, null) == 0 && Activity.CountAgents(path, " ") == 0, "no count without account");
-Assert(Activity.CountAgents(path, "A' or 1=1") == 0, "agent count account parameter binding");
-var agents = Activity.Read(path,"C").Where(t=>t.Kind=="Agent").Select(t=>t.Id).ToHashSet();
+Assert(Activity.CountActive(path, "A") == turns.Count, "chat and agent counted, archived, stale and superseded agents excluded");
+Assert(Activity.CountActive(path, "B") == 1, "ordinary chat counted");
+Assert(Activity.CountActive(path, null) == 0 && Activity.CountActive(path, " ") == 0, "no count without account");
+Assert(Activity.CountActive(path, "A' or 1=1") == 0, "activity count account parameter binding");
+var mixed = Activity.Read(path,"C");
+var agents = mixed.Where(t=>t.Kind=="Agent").Select(t=>t.Id).ToHashSet();
 Assert(agents.SetEquals(["named","anonymous","fallback"]), "nickname fallback and explicit source classifications");
-Assert(Activity.CountAgents(path, "C") == agents.Count, "compact count matches the panel");
-Assert(Activity.CountAgents(Path.Combine(path,"counts-only"), "A") == 1, "no titles or rollout data required");
-try { Activity.CountAgents(path + "-missing", "A"); throw new Exception("Missing agent data should be unavailable"); }
+Assert(mixed.Count == 7 && mixed.Count(t=>t.Kind=="Task") == 2 && mixed.Count(t=>t.Kind=="Review") == 1
+    && mixed.Count(t=>t.Kind=="Chat") == 1, "tasks, automation, reviews, chats and agents, excluding completed turns");
+Assert(Activity.CountActive(path, "C") == mixed.Count, "compact count matches all panel activity");
+Assert(Activity.CountActive(Path.Combine(path,"counts-only"), "A") == 1, "no names, sources, item types or rollout data required");
+try { Activity.CountActive(path + "-missing", "A"); throw new Exception("Missing activity data should be unavailable"); }
 catch (FileNotFoundException) {}
 try { Activity.Read(path + "-missing", "A"); throw new Exception("Should have failed"); }
 catch (FileNotFoundException) {}

@@ -56,8 +56,8 @@ minimal.mkdir(exist_ok=True)
 with sqlite3.connect(minimal/'state_5.sqlite') as db:
     db.executescript('''
     drop table if exists threads;
-    create table threads(id text primary key, agent_nickname text, thread_source text, archived int, creator_account_id text, updated_at_ms int);
-    insert into threads values('agent',null,'subagent',0,'A',0);
+    create table threads(id text primary key, archived int, creator_account_id text, updated_at_ms int);
+    insert into threads values('agent',0,'A',0);
     ''')
 with sqlite3.connect(minimal/'thread_history_1.sqlite') as db:
     db.executescript('''

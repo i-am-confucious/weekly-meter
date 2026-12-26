@@ -22,8 +22,7 @@ internal static class Activity
     // The desktop app owns both databases. Read a short-lived snapshot of metadata
     // only. A crashed turn can stay inProgress even after a newer turn has ended.
     private const string Summary = """
-        SELECT s.thread_source, s.agent_nickname,
-            max(coalesce(t.started_at,0)*1000, coalesce(s.updated_at_ms,0),
+        SELECT max(coalesce(t.started_at,0)*1000, coalesce(s.updated_at_ms,0),
                 coalesce((SELECT i.completed_at_ms FROM thread_items i
                           WHERE i.thread_id=t.thread_id AND i.turn_id=t.turn_id AND i.completed_at_ms IS NOT NULL
                           ORDER BY i.rollout_ordinal DESC LIMIT 1),0)) AS updated_ms
@@ -37,7 +36,7 @@ internal static class Activity
         """;
 
     private const string PanelQuery = $"""
-        {Summary}, t.thread_id, s.name, s.agent_path, s.model,
+        {Summary}, s.thread_source, s.agent_nickname, t.thread_id, s.name, s.agent_path, s.model,
             (SELECT p.name FROM state.thread_spawn_edges e JOIN state.threads p ON p.id=e.parent_thread_id
              WHERE e.child_thread_id=t.thread_id AND p.creator_account_id=?1
              LIMIT 1),
@@ -48,18 +47,16 @@ internal static class Activity
         ORDER BY updated_ms DESC, t.thread_id
         """;
 
-    // Keep the collapsed widget independent of chat titles, parent lookups,
-    // rollout files and token reports. Nickname is the legacy agent fallback.
+    // The collapsed widget only needs the latest activity time of each turn.
     private const string CountQuery = $"""
         {Summary}
         {CurrentTurns}
-          AND (s.thread_source='subagent' OR s.agent_nickname IS NOT NULL)
         """;
 
     private static string? Text(nint row, int col) => Marshal.PtrToStringUTF8(sqlite3_column_text(row, col));
 
     private static void ReadCurrent(string home, string? accountId, string sql,
-        Action<nint, DateTimeOffset, string, string?> onTurn)
+        Action<nint, DateTimeOffset> onTurn)
     {
         // A shared Windows profile can hold local sessions for multiple accounts.
         if (string.IsNullOrWhiteSpace(accountId)) return;
@@ -78,29 +75,17 @@ internal static class Activity
             Run(db, "ATTACH DATABASE ?1 AS state", new Uri(state).AbsoluteUri + "?mode=ro", null);
             Run(db, sql, accountId, row =>
             {
-                var updated = DateTimeOffset.FromUnixTimeMilliseconds(sqlite3_column_int64(row, 2));
-                if (updated < cutoff) return;
-                var nickname = Clean(Text(row, 1));
-                string kind = Text(row, 0) switch
-                {
-                    "guardian_review" => "Review",
-                    "subagent" => "Agent",
-                    "agent_created_thread" or "automation" => "Task",
-                    _ => nickname is null ? "Chat" : "Agent"
-                };
-                onTurn(row, updated, kind, nickname);
+                var updated = DateTimeOffset.FromUnixTimeMilliseconds(sqlite3_column_int64(row, 0));
+                if (updated >= cutoff) onTurn(row, updated);
             });
         }
         finally { if (db != 0) sqlite3_close_v2(db); }
     }
 
-    internal static int CountAgents(string home, string? accountId)
+    internal static int CountActive(string home, string? accountId)
     {
         int count = 0;
-        ReadCurrent(home, accountId, CountQuery, (_, _, kind, _) =>
-        {
-            if (kind == "Agent") count++;
-        });
+        ReadCurrent(home, accountId, CountQuery, (_, _) => count++);
         return count;
     }
 
@@ -108,8 +93,16 @@ internal static class Activity
     {
         var result = new List<LocalTurn>();
         var files = new List<string?>();
-        ReadCurrent(home, accountId, PanelQuery, (row, updated, kind, nickname) =>
+        ReadCurrent(home, accountId, PanelQuery, (row, updated) =>
         {
+            var nickname = Clean(Text(row, 2));
+            string kind = Text(row, 1) switch
+            {
+                "guardian_review" => "Review",
+                "subagent" => "Agent",
+                "agent_created_thread" or "automation" => "Task",
+                _ => nickname is null ? "Chat" : "Agent"
+            };
             var id = Text(row, 3)!;
             var path = Text(row, 5)?.TrimEnd('/').Split('/')[^1];
             var label = string.Equals(path, "root", StringComparison.OrdinalIgnoreCase)

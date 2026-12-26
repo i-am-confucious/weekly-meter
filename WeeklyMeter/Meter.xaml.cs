@@ -29,7 +29,7 @@ public partial class Meter : Window
     private bool checkingSky;
     private SkydiveStatus? sky;
     private int? codexCount;
-    private int? agentCount;
+    private int? ActiveTotal => codexCount + (sky?.Running == true ? 1 : 0);
     private long skyReadAt;
     private string usageTip = "";
     private long closedAt = -1000;
@@ -139,10 +139,8 @@ public partial class Meter : Window
         closedAt = Environment.TickCount64;
         ToolTipService.SetIsEnabled(Chip, true);
         Rows.Children.Clear();
-        codexCount = null;
         TaskSummary.Visibility = Visibility.Collapsed;
         TokenTotal.Text = "";
-        Count.Text = "–";
         ActivityMessage.Text = "Checking activity…";
         ActivityMessage.Visibility = Visibility.Visible;
         ActivityScroll.Visibility = Visibility.Collapsed;
@@ -260,7 +258,7 @@ public partial class Meter : Window
         }
         if (oldAccount != last?.Account)
         {
-            ShowAgentCount(null);
+            ShowCodexCount(null);
             if (Flyout.IsOpen) ShowTurns([], "Checking activity…");
             if (IsLoaded) UpdateActivity();
         }
@@ -392,8 +390,8 @@ public partial class Meter : Window
     {
         string activity = sky == null ? "" : sky.Running == true
             ? $"\nSkydive   ·   {sky.Caption}   ·   {sky.Status}" : $"\nSkydive   ·   {sky.Status}";
-        string agents = agentCount is int count ? $"\n{count} active agent{(count == 1 ? "" : "s")} on this PC" : "";
-        Chip.ToolTip = usageTip + agents + activity + "\n\nClick for activity   ·   Drag to move";
+        string total = ActiveTotal is int count ? $"\nActive on this PC   ·   {count}" : "";
+        Chip.ToolTip = usageTip + total + activity + "\n\nClick for activity   ·   Drag to move";
     }
 
     // Read the OS signal independently of account/network and chat-list errors.
@@ -442,18 +440,23 @@ public partial class Meter : Window
         if (LeftLabel.Text != "last") LeftLabel.Text = Short && mic ? "5h" : "left";
     }
 
-    private void UpdateCount() => Count.Text = codexCount is int n && sky?.Running is bool running
-        ? (n + (running ? 1 : 0)).ToString() : "–";
-
-    internal void ShowAgentCount(int? count)
+    internal void ShowCodexCount(int? count)
     {
-        if (count == agentCount) return;
-        agentCount = count;
-        AgentNumber.Text = count > 0 ? count.ToString() : "";
-        AgentBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        System.Windows.Automation.AutomationProperties.SetName(AgentBadge,
-            count == null ? "" : $"{count} active agent{(count == 1 ? "" : "s")}");
+        if (count == codexCount) return;
+        codexCount = count;
+        UpdateCount();
         UpdateTip();
+    }
+
+    private void UpdateCount()
+    {
+        // Both views use the same total. A listening Skydive process still counts once.
+        int? total = ActiveTotal;
+        Count.Text = total?.ToString() ?? "–";
+        ActiveNumber.Text = total > 0 ? Count.Text : "";
+        ActiveBadge.Visibility = total > 0 ? Visibility.Visible : Visibility.Collapsed;
+        System.Windows.Automation.AutomationProperties.SetName(ActiveBadge,
+            total == null ? "" : $"{total} active on this PC");
     }
 
     private async void UpdateActivity()
@@ -462,7 +465,7 @@ public partial class Meter : Window
         string? account = last?.Account;
         if (string.IsNullOrWhiteSpace(account))
         {
-            ShowAgentCount(null);
+            ShowCodexCount(null);
             if (Flyout.IsOpen) ShowTurns([], last != null ? "Chat activity hidden until Codex identifies the account."
                 : problem == null ? "Checking activity…" : "Waiting for an account reading.");
             return;
@@ -474,19 +477,19 @@ public partial class Meter : Window
             if (!detailed)
             {
                 // The compact meter only needs a count. Skip titles and session files.
-                int count = await Task.Run(() => Activity.CountAgents(CodexClient.Home, account));
-                if (!exit.IsCancellationRequested && last?.Account == account) ShowAgentCount(count);
+                int count = await Task.Run(() => Activity.CountActive(CodexClient.Home, account));
+                if (!exit.IsCancellationRequested && last?.Account == account) ShowCodexCount(count);
                 return;
             }
             var turns = await Task.Run(() => Activity.Read(CodexClient.Home, account));
             if (exit.IsCancellationRequested || last?.Account != account) return;
             if (Flyout.IsOpen) ShowTurns(turns);
-            else ShowAgentCount(turns.Count(t => t.Kind == "Agent"));
+            else ShowCodexCount(turns.Count);
         }
         catch
         {
             if (exit.IsCancellationRequested || last?.Account != account) return;
-            ShowAgentCount(null);
+            ShowCodexCount(null);
             if (Flyout.IsOpen) ShowTurns([], "Local activity is unavailable. Retrying…");
         }
         finally
@@ -545,9 +548,7 @@ public partial class Meter : Window
     internal void ShowTurns(IReadOnlyList<LocalTurn> turns, string? failure = null)
     {
         ActivityMessage.Text = failure ?? "No active Codex chats or agents detected.";
-        codexCount = failure == null ? turns.Count : null;
-        ShowAgentCount(failure == null ? turns.Count(t => t.Kind == "Agent") : null);
-        UpdateCount();
+        ShowCodexCount(failure == null ? turns.Count : null);
         ActivityMessage.Visibility = turns.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ActivityScroll.Visibility = turns.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         TaskSummary.Visibility = ActivityScroll.Visibility;
